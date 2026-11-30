@@ -28,6 +28,7 @@ OUT_MD = AREA / "오늘 현황.md"
 OUT_JSON = AREA / "_widget" / "오늘 현황.json"
 STALE_DAYS = 7
 SOON_DAYS = 7
+WAIT_ALERT_DAYS = 14   # 2026-11-30 사용자 결정: 지원완료 건의 "결과 확인" 알림은 마감 뒤 14일까지만. 그 뒤는 알림 없이 결과 대기 목록에만 남는다
 OPEN = [s for s in J.STATES if s not in J.CLOSED]
 
 
@@ -183,6 +184,21 @@ def read_expire_record(today):
     return [it.get("기업명", "") for it in rec.get("items", [])]
 
 
+def compact_scan_warn(lines):
+    """`_scan-log.md`의 "연속 실패" 줄들을 소스마다 가장 최근 한 줄로 줄인다(2026-11-30 사용자 결정: 긴 문장이 잘려 읽히지 않고 같은 소스가 며칠째 반복됨).
+    예: `2026-11-30 소스 실패: 사람인(… 로그 기준 3번 연속 실패) · …` → `사람인 수집 3번 연속 실패(11/30) — _scan-log.md`"""
+    latest = {}
+    for ln in lines:
+        m = re.match(r"^(\d{4})-(\d{2})-(\d{2}) 소스 실패:\s*(.+)$", ln)
+        if not m:
+            latest[ln[:40]] = ln[:80]
+            continue
+        # 소스 이름(괄호 앞 낱말)과 그 소스 줄의 "N번 연속 실패"를 찾는다. 소스가 여럿이면 각각
+        for h in re.finditer(r"([^\s(·]+)\([^)]*?(\d+)번 연속 실패[^)]*\)", m.group(4)):
+            latest[h.group(1)] = f"{h.group(1)} 수집 {h.group(2)}번 연속 실패({m.group(2)}/{m.group(3)}) — `_scan-log.md`"
+    return list(latest.values())[-3:]
+
+
 def build(today):
     t = J.Table()
     warnings, rows = [], []
@@ -210,15 +226,19 @@ def build(today):
                 bad_date.append(r["기업명"])
         steps = checklist(r, today)
         item = {"row": r, "deadline": dl, "steps": steps}
+        if st == "지원완료":
+            # 2026-11-30 사용자 결정: 지원을 낸 건은 마감 전후와 상관없이 진행 중이 아니라 결과 대기로 묶는다
+            # (진행 중 숫자·목록·다음 행동에서 빠지고, 마감이 지난 건만 14일 동안 "결과 확인" 알림이 된다)
+            item["wait_days"] = (today - dl).days if dl else None      # 마감 뒤 지난 날수(마감 전이면 0 이하)
+            item["alert"] = item["wait_days"] is not None and 0 < item["wait_days"] <= WAIT_ALERT_DAYS
+            wait_result.append(item)
+            continue
         inprog.append(item)
-        if dl:
-            if st in J.PRE_APPLY:
-                if dl < today:
-                    overdue.append(item)
-                elif (dl - today).days <= SOON_DAYS:
-                    urgent.append(item)
-            elif st == "지원완료" and dl < today:
-                wait_result.append(item)
+        if dl and st in J.PRE_APPLY:
+            if dl < today:
+                overdue.append(item)
+            elif (dl - today).days <= SOON_DAYS:
+                urgent.append(item)
         try:
             days = (today - J.parse_date(r["상태일"])).days
         except ValueError:
@@ -228,11 +248,12 @@ def build(today):
     log = AREA / "_scan-log.md"
     scan_warn = []
     if log.exists():
-        scan_warn = [ln.strip("-• ").strip() for ln in log.read_text(encoding="utf-8").splitlines() if "연속 실패" in ln][-3:]
+        scan_warn = compact_scan_warn([ln.strip("-• ").strip() for ln in log.read_text(encoding="utf-8").splitlines() if "연속 실패" in ln])
     cands = [c for c in read_candidates(today) if c.get("상태", "") in ("새로", "본문확보", "점수")]
     cands.sort(key=lambda c: -(score_of(c.get("점수", "")) or -1))
     urgent.sort(key=lambda i: i["deadline"])
     overdue.sort(key=lambda i: i["deadline"])
+    wait_result.sort(key=lambda i: (i["deadline"] is None, i["deadline"] or today, i["row"]["기업명"]))
     # 마감 지남 브리핑(2026-11-17 사용자 결정): 이 함수는 현황표를 고치지 않는다. 정리는 `status_table.py expire`(/job-flow가 호출)가 한다.
     expired_auto = [i for i in overdue if i["row"]["진행상태"] in J.EXPIRE_AUTO]
     expired_ask = [i for i in overdue if i["row"]["진행상태"] in J.EXPIRE_ASK]
@@ -286,7 +307,8 @@ def render_today(b, now):
     L.append("⚠️ 먼저 볼 것")
     first = []
     for i in b["wait_result"]:
-        first.append(f"  - 마감 경과 — 결과 확인 필요: {i['row']['기업명']} ({d_label(i['deadline'], today)}) [{i['row']['진행상태']}]")
+        if i.get("alert"):
+            first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 마감 후 {i['wait_days']}일 ({d_label(i['deadline'], today)})")
     for w in b["scan_warn"]:
         first.append(f"  - 스캔 소스 경고: {w}")
     if b["bad_date"]:
@@ -314,6 +336,11 @@ def render_today(b, now):
         L.append(f"  - {dl} {r['기업명']} · {r['직무']} · [{r['진행상태']}] · 적합도 {r['적합도'] or '—'}  — {fmt_steps(i['steps'])}")
     if not b["inprog"]:
         L.append("  - 없음")
+    if b["wait_result"]:
+        L.append(f"⏳ 결과 대기 {len(b['wait_result'])}건 (지원 완료)")
+        for i in b["wait_result"]:
+            dl = f"마감 {i['deadline'].strftime('%m-%d')} ({d_label(i['deadline'], today)})" if i["deadline"] else "마감 미정"
+            L.append(f"  - {i['row']['기업명']} · {i['row']['직무']} · {dl}")
     if b["closed"]:
         L.append(f"종결 {b['closed']}건(최종합·불합·지원취소)")
     L.append("다음 행동 제안 (1~3개)")
@@ -368,7 +395,8 @@ def to_json(b, now):
     def item(i):
         r = i["row"]
         return {"company": r["기업명"], "job": r["직무"], "id": r["공고 ID"], "state": r["진행상태"], "fit": r["적합도"],
-                "deadline": i["deadline"].isoformat() if i["deadline"] else None, "steps": i["steps"], "doc": doc_of(r)}
+                "deadline": i["deadline"].isoformat() if i["deadline"] else None, "steps": i["steps"], "doc": doc_of(r),
+                **({"wait_days": i["wait_days"], "alert": i["alert"]} if "wait_days" in i else {})}
 
     def cand(c):
         m = re.match(r"^(\d{4}-\d{2}-\d{2})", c.get("서류마감(D-n)", "").strip())
@@ -378,6 +406,7 @@ def to_json(b, now):
             "files": {"candidates": CAND.as_posix(), "today": OUT_MD.as_posix(), "ledger": (AREA / "_수집기록.md").as_posix()},
             "counts": {"in_progress": len(b.get("inprog", [])), "closed": b.get("closed", 0), "urgent": len(b.get("urgent", [])),
                        "overdue": len(b.get("overdue", [])), "wait_result": len(b.get("wait_result", [])),
+                       "wait_alert": sum(1 for i in b.get("wait_result", []) if i.get("alert")),
                        "expired_pending": len(b.get("expired_auto", [])), "expired_ask": len(b.get("expired_ask", [])),
                        "expired_cleaned_today": len(b.get("expired_done", [])),
                        "new_candidates": b.get("cand_total", 0),

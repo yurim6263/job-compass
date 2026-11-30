@@ -52,7 +52,7 @@ job-compass가 볼트에 쓰는 `Areas/취업/_widget/오늘 현황.json`을 **�
 
 ## 5. 데이터 (`오늘 현황.json`)
 
-지금 있는 칸: `generated_at` · `today` · `counts{in_progress, closed, urgent, overdue, wait_result, new_candidates, new_candidates_today, notion_pending}` · `notion` · `last_scan{at, code}` · `urgent[]` · `overdue[]` · `wait_result[]` · `stale[]` · `new_candidates[]`(상위 3: company·direction·score·link) · `in_progress[]` · `next_actions[]` · `warnings[]`.
+지금 있는 칸: `generated_at` · `today` · `counts{in_progress, closed, urgent, overdue, wait_result, wait_alert, new_candidates, new_candidates_today, notion_pending}` · `notion` · `last_scan{at, code}` · `urgent[]` · `overdue[]` · `wait_result[]`(지원완료 전부, 칸 wait_days·alert 추가 — 2026-11-30) · `stale[]` · `new_candidates[]`(상위 3: company·direction·score·link) · `in_progress[]` · `next_actions[]` · `warnings[]`.
 
 위젯 1단계에서 `dashboard.py`에 더할 것(볼트 경로는 **볼트 루트 기준 상대 경로**로만):
 - `schema: 1` — 위젯이 모르는 판이면 "job-compass를 업데이트하세요"만 보이고 멈추지 않는다.

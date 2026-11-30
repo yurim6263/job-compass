@@ -110,6 +110,12 @@ def _days(deadline, today):
         return None
 
 
+def _past_days(item, today):
+    """마감이 지난 날수(마감 전이면 0 이하, 마감을 모르면 None)"""
+    n = _days(item.get("deadline"), today)
+    return None if n is None else -n
+
+
 def _score(score_text):
     """'62 🟡 🚫경력 필수' → (62, '🚫경력 필수'), '미산출 …' → (None, '미산출'), '' → (None, '')"""
     t = (score_text or "").strip()
@@ -127,6 +133,17 @@ def step_done(v):
     return bool(v) and not v.startswith("✗") and v not in ("링크 끊김", "점수없음")
 
 
+WAIT_ALERT_DAYS = 14   # dashboard.py 와 같은 값. JSON 에 alert 칸이 있으면 그것을 따른다
+
+
+def _wait_alert(item, today):
+    """지원 완료 건이 "결과 확인" 알림 대상인가: 마감이 지났고(오늘 제외) 14일 안."""
+    if "alert" in item:
+        return bool(item["alert"])
+    n = _past_days(item, today)
+    return n is not None and 0 < n <= WAIT_ALERT_DAYS
+
+
 def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_actions=2):
     """현황 창(A안)에 그릴 내용. 화면과 상관없는 정리만 한다(시험 가능)."""
     today = today or datetime.now().date()
@@ -139,12 +156,16 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_actions=2
     alerts = []
     for i in d.get("overdue", []):
         alerts.append(("red", f"마감 지남 · {i.get('company', '')} — 아직 지원 전 [{i.get('state', '')}]"))
-    for i in d.get("wait_result", []):
-        alerts.append(("amber", f"결과 확인 · {i.get('company', '')} — 마감이 지났어요"))
     for i in sorted(d.get("urgent", []), key=lambda x: x.get("deadline") or "9999")[:1]:
         n = _days(i.get("deadline"), today)
         dl = ("D-day" if n == 0 else f"D-{n}") if n is not None and n >= 0 else "마감 임박"
         alerts.append(("amber", f"{i.get('company', '')} 서류마감 {dl} — {i.get('state', '')}"))
+    # 지원 완료 건(2026-11-30 사용자 결정): 진행 중에서 빼고, 마감 뒤 14일 동안만 한 줄로 합쳐 알린다. 그 뒤는 아래 "결과 대기" 줄에만 남는다.
+    wait = d.get("wait_result", []) or []
+    hot = [i for i in wait if _wait_alert(i, today)]
+    if hot:
+        names = ", ".join(f"{i.get('company', '')}(D+{_past_days(i, today)})" for i in hot)
+        alerts.append(("blue", f"결과 확인 {len(hot)}건 · {names}"))
     cands = []
     for c in d.get("new_candidates", [])[:max_cands]:
         sc, gate = _score(c.get("score"))
@@ -158,6 +179,9 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_actions=2
         prog.append({"company": i.get("company", ""), "state": i.get("state", ""), "deadline": d_label(i.get("deadline"), today),
                      "tone": tone, "steps": [step_done(st.get(k)) for k in STEP_NAMES],
                      "steps_tip": " · ".join(f"{k} {st.get(k, '—')}" for k in STEP_NAMES), "doc": i.get("doc")})
+    wait_line = ""
+    if wait:
+        wait_line = f"결과 대기 {len(wait)}건 · " + ", ".join(i.get("company", "") for i in wait)
     actions = [f"{a.get('company', '')} — {str(a.get('do', '')).replace('`', '')}" for a in d.get("next_actions", [])[:max_actions]]
     scan = s.get("last_scan", "기록 없음")
     foot = f"수집 {scan}" + (f" · 노션 {'켜짐' if s.get('notion') == 'on' else '꺼짐'}")
@@ -165,7 +189,7 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_actions=2
         foot += f" · 밀린 반영 {s['notion_pending']}"
     files = d.get("files") or {}
     return {"stats": stats, "alerts": alerts[:3], "cands": cands, "more": max(0, s.get("new_total", 0) - len(cands)),
-            "prog": prog, "prog_more": max(0, len(d.get("in_progress", [])) - len(prog)), "actions": actions,
+            "prog": prog, "prog_more": max(0, len(d.get("in_progress", [])) - len(prog)), "wait": wait_line, "actions": actions,
             "foot": foot, "files": {k: files.get(k) for k in ("candidates", "today", "ledger")},
             "filtered": s.get("filtered_today", 0),
             "notes": s.get("notes", []), "generated": s.get("generated", "?")}

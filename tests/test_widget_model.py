@@ -201,3 +201,59 @@ class DashboardWidgetFieldsTest(VaultCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WaitResultTest(VaultCase):
+    """2026-11-30 사용자 결정: 지원완료는 마감 전후와 상관없이 진행 중에서 빼고, 마감 뒤 14일 동안만 결과 확인 알림."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_row("A사", id_="a:1", deadline="2026-10-20")     # 마감 지남 13일 → 알림
+        self.add_row("B사", id_="b:1", deadline="2026-09-01")     # 마감 지남 62일 → 알림 없이 목록만
+        self.add_row("C사", id_="c:1", deadline="2026-12-31")     # 마감 전 → 알림 없음
+        self.add_row("D사", id_="d:1", deadline="2026-11-05")     # 지원 전, 마감 임박
+        for c in ("A사", "B사", "C사"):
+            r = self.run_script("status_table.py", "set-status", "--company", c, "--state", "지원완료")
+            self.assertEqual(r.code, 0, r.text)
+        r = self.run_script("dashboard.py", "today", "--today", "2026-11-02", "--write")
+        self.assertEqual(r.code, 0, r.text)
+        self.j = json.loads(self.read("Areas/취업/_widget/오늘 현황.json"))
+
+    def test_json_splits_wait_from_progress(self):
+        j = self.j
+        self.assertEqual([i["company"] for i in j["in_progress"]], ["D사"], "지원완료는 진행 중에 없다")
+        self.assertEqual(j["counts"]["in_progress"], 1)
+        self.assertEqual(j["counts"]["wait_result"], 3)
+        self.assertEqual(j["counts"]["wait_alert"], 1)
+        w = {i["company"]: i for i in j["wait_result"]}
+        self.assertEqual((w["A사"]["wait_days"], w["A사"]["alert"]), (13, True))
+        self.assertEqual((w["B사"]["wait_days"], w["B사"]["alert"]), (62, False))
+        self.assertEqual((w["C사"]["wait_days"] < 0, w["C사"]["alert"]), (True, False))
+        self.assertEqual([i["company"] for i in j["next_actions"]], ["D사"], "다음 행동에 결과 대기는 없다")
+        self.assertEqual(j["counts"]["urgent"], 1)
+        self.assertEqual(j["counts"]["overdue"], 0)
+
+    def test_panel_merges_wait_alert(self):
+        data, _ = model.load_status(self.vault)
+        v = model.panel_view(data, model.summarize(data), today=date(2026, 11, 2))
+        waits = [t for tone, t in v["alerts"] if tone == "blue"]
+        self.assertEqual(waits, ["결과 확인 1건 · A사(D+13)"], "알림은 한 줄로 합치고 14일 안만")
+        self.assertEqual(v["wait"], "결과 대기 3건 · B사, A사, C사")
+        self.assertEqual([p["company"] for p in v["prog"]], ["D사"])
+
+    def test_old_json_without_alert_field(self):
+        """alert 칸이 없는 옛 JSON(마감 지난 지원완료만 들어 있던 때)도 같은 규칙으로 읽는다."""
+        data = {"wait_result": [{"company": "X사", "deadline": "2026-10-25"}, {"company": "Y사", "deadline": "2026-09-01"}]}
+        v = model.panel_view(data, {"in_progress": 0}, today=date(2026, 11, 2))
+        self.assertEqual([t for tone, t in v["alerts"] if tone == "blue"], ["결과 확인 1건 · X사(D+8)"])
+
+
+class ScanWarnCompactTest(unittest.TestCase):
+    def test_compact(self):
+        sys.path.insert(0, str(REPO / "skills" / "_공용" / "scripts"))
+        import dashboard
+        line = ("2026-11-30 소스 실패: 사람인(검색어 '예지보전' 1건 시험, 연결 거부 ECONNREFUSED, 재시도 안 함 · 로그 기준 3번 연속 실패) "
+                "· 잡코리아는 16개 검색어 모두 읽힘(검색어당 최대 8건)")
+        self.assertEqual(dashboard.compact_scan_warn([line.replace("11-30", "11-29").replace("3번", "2번"), line]),
+                         ["사람인 수집 3번 연속 실패(11/30) — `_scan-log.md`"], "소스마다 가장 최근 한 줄")
+

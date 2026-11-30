@@ -162,7 +162,8 @@ class GlassPanel(QWidget):
                 p.setPen(Qt.NoPen)
                 p.setBrush(c)
                 p.drawRoundedRect(r, 8, 8)
-            self._text(p, r.left() + 10, y + 5, r.width() - 20, "⚠  " + t, 11, "#8a5a00" if tone == "amber" else "#a61e1e", True)
+            mark, color = {"amber": ("⚠", "#8a5a00"), "blue": ("⏳", "#2f4fb3")}.get(tone, ("⚠", "#a61e1e"))
+            self._text(p, r.left() + 10, y + 5, r.width() - 20, mark + "  " + t, 11, color, True)
             y += 36
         if v.get("alerts"):
             y += 4
@@ -222,6 +223,9 @@ class GlassPanel(QWidget):
         if v.get("prog_more"):
             self._text(p, PAD, y - 6, W - PAD * 2, f"그 밖에 {v['prog_more']}건", 10, MUTE)
             y += 14
+        if v.get("wait"):
+            self._text(p, PAD, y - 4, W - PAD * 2, v["wait"], 10, MUTE)
+            y += 16
         # 다음 할 일
         if v.get("actions"):
             y = self._sep(p, y + 2)
