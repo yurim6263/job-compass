@@ -249,11 +249,18 @@ class WaitResultTest(VaultCase):
 
 
 class ScanWarnCompactTest(unittest.TestCase):
+    def test_disabled_source_not_warned(self):
+        sys.path.insert(0, str(REPO / "skills" / "_공용" / "scripts"))
+        import dashboard
+        line = ("2026-12-04 소스 실패: 사람인(검색어 '예지보전' 1건 시험, 로딩 문구만 받음 · 로그 기준 5번 연속 실패) "
+                "· 잡코리아(응답 없음 · 로그 기준 2번 연속 실패)")
+        self.assertEqual(dashboard.compact_scan_warn([line]), ["잡코리아 수집 2번 연속 실패(12/04) — `_scan-log.md`"])
+
     def test_compact(self):
         sys.path.insert(0, str(REPO / "skills" / "_공용" / "scripts"))
         import dashboard
-        line = ("2026-11-30 소스 실패: 사람인(검색어 '예지보전' 1건 시험, 연결 거부 ECONNREFUSED, 재시도 안 함 · 로그 기준 3번 연속 실패) "
+        line = ("2026-11-30 소스 실패: 가상소스(검색어 1건 시험, 연결 거부 ECONNREFUSED, 재시도 안 함 · 로그 기준 3번 연속 실패) "
                 "· 잡코리아는 16개 검색어 모두 읽힘(검색어당 최대 8건)")
         self.assertEqual(dashboard.compact_scan_warn([line.replace("11-30", "11-29").replace("3번", "2번"), line]),
-                         ["사람인 수집 3번 연속 실패(11/30) — `_scan-log.md`"], "소스마다 가장 최근 한 줄")
+                         ["가상소스 수집 3번 연속 실패(11/30) — `_scan-log.md`"], "소스마다 가장 최근 한 줄")
 
