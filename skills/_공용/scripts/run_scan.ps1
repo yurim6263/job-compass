@@ -14,6 +14,11 @@
   볼트 폴더(예: 가짜 볼트 fixtures\test-vault, 실제 볼트는 사용자가 정한 뒤).
 .PARAMETER DryRun
   claude 를 부르지 않고 만들 명령과 허용 규칙만 출력한다.
+.PARAMETER Guard
+  "오늘 수집이 이미 끝났으면 건너뛴다" 확인을 켠다. 마지막 수집 성공 시각(`_scan-log.md`의 "수집 후보" 줄)이 가장 최근 $DailyAt 이후면 실행하지 않는다.
+  스케줄러의 매일·절전 해제·로그온 트리거가 모두 이 스크립트를 불러도 하루 1회만 돌게 한다. 아직 $DailyAt 전이면 어제 기준을 쓰므로, 아침 일찍 깨워도 어제 수집이 있으면 건너뛴다.
+.PARAMETER GuardCheck
+  -Guard 판정만 출력하고(실행 필요: RUN / 건너뜀: SKIP) 끝낸다. 시험용.
 .PARAMETER ConfigDir
   Claude Code 설정 폴더(CLAUDE_CONFIG_DIR). 계정마다 설정 폴더를 따로 쓰는 경우 이 폴더의 로그인 계정으로 실행된다.
   비우면 실행 환경의 CLAUDE_CONFIG_DIR(없으면 기본 폴더 ~\.claude)의 계정을 쓴다. 작업 스케줄러는 터미널의 환경 변수를 물려받지 않으므로
@@ -23,7 +28,10 @@ param(
   [Parameter(Mandatory = $true)][string]$Vault,
   [switch]$DryRun,
   [int]$TimeoutMinutes = 30,
-  [string]$ConfigDir = ''
+  [string]$ConfigDir = '',
+  [switch]$Guard,
+  [string]$DailyAt = '08:00',
+  [switch]$GuardCheck
 )
 $ErrorActionPreference = 'Stop'
 if (-not (Test-Path -LiteralPath $Vault -PathType Container)) { throw "볼트 폴더가 없습니다: $Vault" }
@@ -49,8 +57,27 @@ $deny = @(
 )
 $claudeArgs = @('-p', $prompt, '--permission-mode', 'acceptEdits', '--allowedTools') + $allow + @('--disallowedTools') + $deny
 
+# 하루 1회 보장: 마지막 수집 성공이 "가장 최근 $DailyAt" 이후면 건너뛴다(절전 해제·로그온·매일 트리거가 겹쳐 불려도 한 번만 돈다)
+function Test-ScanDue {
+  param([string]$LogPath, [string]$At, [datetime]$Now)
+  $h, $m = $At.Split(':'); $boundary = $Now.Date.AddHours([int]$h).AddMinutes([int]$m)
+  if ($Now -lt $boundary) { $boundary = $boundary.AddDays(-1) }
+  if (-not (Test-Path -LiteralPath $LogPath)) { return $true }
+  $last = $null
+  foreach ($l in (Get-Content -LiteralPath $LogPath -Encoding UTF8)) {
+    if ($l -match '^- (\d{4}-\d{2}-\d{2} \d{2}:\d{2}) · 수집 후보') {
+      $t = [datetime]::ParseExact($Matches[1], 'yyyy-MM-dd HH:mm', $null)
+      if ((-not $last) -or $t -gt $last) { $last = $t }
+    }
+  }
+  if (-not $last) { return $true }
+  return ($last -lt $boundary)
+}
+
 $log = Join-Path $Vault 'Areas\취업\_scan-log.md'
 $start = Get-Date
+if ($GuardCheck) { Write-Output $(if (Test-ScanDue -LogPath $log -At $DailyAt -Now $start) { 'RUN' } else { 'SKIP' }); exit 0 }
+if ($Guard -and -not $DryRun -and -not (Test-ScanDue -LogPath $log -At $DailyAt -Now $start)) { exit 0 }
 if ($DryRun) {
   Write-Output "[미리보기] 볼트: $Vault"
   Write-Output "[미리보기] 설정 폴더(계정): $configNote"
