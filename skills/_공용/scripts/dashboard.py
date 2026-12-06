@@ -184,6 +184,10 @@ def read_expire_record(today):
     return [it.get("기업명", "") for it in rec.get("items", [])]
 
 
+# 쓰지 않기로 한 소스(2026-12-06 사용자 결정: 사람인 Open API 승인이 안 됨). 로그에 옛 실패 줄이 남아 있어도 경고로 올리지 않는다
+DISABLED_SOURCES = ("사람인",)
+
+
 def compact_scan_warn(lines):
     """`_scan-log.md`의 "연속 실패" 줄들을 소스마다 가장 최근 한 줄로 줄인다(2026-11-30 사용자 결정: 긴 문장이 잘려 읽히지 않고 같은 소스가 며칠째 반복됨).
     예: `2026-11-30 소스 실패: 사람인(… 로그 기준 3번 연속 실패) · …` → `사람인 수집 3번 연속 실패(11/30) — _scan-log.md`"""
@@ -195,6 +199,8 @@ def compact_scan_warn(lines):
             continue
         # 소스 이름(괄호 앞 낱말)과 그 소스 줄의 "N번 연속 실패"를 찾는다. 소스가 여럿이면 각각
         for h in re.finditer(r"([^\s(·]+)\([^)]*?(\d+)번 연속 실패[^)]*\)", m.group(4)):
+            if h.group(1) in DISABLED_SOURCES:
+                continue
             latest[h.group(1)] = f"{h.group(1)} 수집 {h.group(2)}번 연속 실패({m.group(2)}/{m.group(3)}) — `_scan-log.md`"
     return list(latest.values())[-3:]
 
