@@ -113,6 +113,8 @@ def _days(deadline, today):
 def _past_days(item, today):
     """마감이 지난 날수(마감 전이면 0 이하, 마감을 모르면 None)"""
     n = _days(item.get("deadline"), today)
+    if n is None and item.get("open_ended") and item.get("wait_days") is not None:
+        return item["wait_days"]    # 마감 없는 상시채용: 제출 후 지난 날수
     return None if n is None else -n
 
 

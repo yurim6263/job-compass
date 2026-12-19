@@ -5,7 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from helpers import REPO, VaultCase
@@ -264,3 +264,41 @@ class ScanWarnCompactTest(unittest.TestCase):
         self.assertEqual(dashboard.compact_scan_warn([line.replace("11-30", "11-29").replace("3번", "2번"), line]),
                          ["가상소스 수집 3번 연속 실패(11/30) — `_scan-log.md`"], "소스마다 가장 최근 한 줄")
 
+
+class OpenEndedWaitTest(VaultCase):
+    """2026-12-19 사용자 결정: 마감이 없는(상시채용) 지원완료 건도 제출일부터 14일 동안 결과 확인 알림."""
+
+    def setUp(self):
+        super().setUp()
+        self.add_row("상시사", id_="s:1", deadline="")
+        self.add_row("옛상시사", id_="s:2", deadline="")
+        for c in ("상시사", "옛상시사"):
+            r = self.run_script("status_table.py", "set-status", "--company", c, "--state", "지원완료")
+            self.assertEqual(r.code, 0, r.text)
+
+    def _json(self, today):
+        r = self.run_script("dashboard.py", "today", "--today", today, "--write")
+        self.assertEqual(r.code, 0, r.text)
+        return json.loads(self.read("Areas/취업/_widget/오늘 현황.json")), r.text
+
+    def test_open_ended_alert_within_14_days(self):
+        j, text = self._json(date.today().isoformat())
+        w = {i["company"]: i for i in j["wait_result"]}
+        self.assertEqual((w["상시사"]["wait_days"], w["상시사"]["alert"], w["상시사"].get("open_ended")), (0, True, True))
+        self.assertEqual(j["counts"]["wait_alert"], 2)
+        self.assertIn("결과 확인: 상시사 — 지원 완료, 마감 없음(상시)", text)
+
+    def test_open_ended_alert_expires_after_14_days(self):
+        late = (date.today() + timedelta(days=15)).isoformat()
+        j, _ = self._json(late)
+        w = {i["company"]: i for i in j["wait_result"]}
+        self.assertEqual((w["상시사"]["wait_days"], w["상시사"]["alert"]), (15, False))
+        self.assertEqual(j["counts"]["wait_alert"], 0)
+
+    def test_panel_shows_open_ended(self):
+        today = date.today()
+        self._json(today.isoformat())
+        data, _ = model.load_status(self.vault)
+        v = model.panel_view(data, model.summarize(data), today=today)
+        waits = [t for tone, t in v["alerts"] if tone == "blue"]
+        self.assertEqual(waits, ["결과 확인 2건 · 상시사(D+0), 옛상시사(D+0)"])

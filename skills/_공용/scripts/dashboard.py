@@ -237,6 +237,14 @@ def build(today):
             # (진행 중 숫자·목록·다음 행동에서 빠지고, 마감이 지난 건만 14일 동안 "결과 확인" 알림이 된다)
             item["wait_days"] = (today - dl).days if dl else None      # 마감 뒤 지난 날수(마감 전이면 0 이하)
             item["alert"] = item["wait_days"] is not None and 0 < item["wait_days"] <= WAIT_ALERT_DAYS
+            if dl is None and not r["서류마감"]:
+                # 상시채용 등 마감이 없는 건: 발표일도 없으니 지원완료 상태일(제출일)부터 14일 동안 결과 확인 알림(2026-12-19 사용자 결정)
+                try:
+                    item["wait_days"] = (today - J.parse_date(r["상태일"])).days
+                    item["alert"] = 0 <= item["wait_days"] <= WAIT_ALERT_DAYS
+                    item["open_ended"] = True
+                except ValueError:
+                    pass
             wait_result.append(item)
             continue
         inprog.append(item)
@@ -314,7 +322,10 @@ def render_today(b, now):
     first = []
     for i in b["wait_result"]:
         if i.get("alert"):
-            first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 마감 후 {i['wait_days']}일 ({d_label(i['deadline'], today)})")
+            if i.get("open_ended"):
+                first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 마감 없음(상시) · 제출 후 {i['wait_days']}일")
+            else:
+                first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 마감 후 {i['wait_days']}일 ({d_label(i['deadline'], today)})")
     for w in b["scan_warn"]:
         first.append(f"  - 스캔 소스 경고: {w}")
     if b["bad_date"]:
@@ -402,7 +413,7 @@ def to_json(b, now):
         r = i["row"]
         return {"company": r["기업명"], "job": r["직무"], "id": r["공고 ID"], "state": r["진행상태"], "fit": r["적합도"],
                 "deadline": i["deadline"].isoformat() if i["deadline"] else None, "steps": i["steps"], "doc": doc_of(r),
-                **({"wait_days": i["wait_days"], "alert": i["alert"]} if "wait_days" in i else {})}
+                **({"wait_days": i["wait_days"], "alert": i["alert"], **({"open_ended": True} if i.get("open_ended") else {})} if "wait_days" in i else {})}
 
     def cand(c):
         m = re.match(r"^(\d{4}-\d{2}-\d{2})", c.get("서류마감(D-n)", "").strip())
