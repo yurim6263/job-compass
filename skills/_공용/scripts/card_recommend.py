@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import verify_cards as VC  # noqa: E402
+import jc_terms as T  # noqa: E402
 import course_tools as CT  # noqa: E402
 
 WIKI = Path("Projects/SecondBrain/wiki")
@@ -41,7 +42,7 @@ MULT = {"자료확인": 1.0, "본인진술": 0.8}
 
 
 def norm(s):
-    return "".join(str(s).lower().split())
+    return T.canon(s)          # 같은 말(파이썬=Python)은 같게
 
 
 def load_cards(company):
