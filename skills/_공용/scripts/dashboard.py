@@ -506,8 +506,8 @@ def notion_pending():
     p = AREA / "_notion-대기.md"
     if not p.exists():
         return 0
-    rows = [ln for ln in p.read_text(encoding="utf-8").splitlines() if ln.lstrip().startswith("|")]
-    return max(0, len(rows) - 2)      # 머리줄·구분줄 제외
+    rows = [J.split_row(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.lstrip().startswith("|")]
+    return sum(1 for c in rows if len(c) > 1 and c[1] == "지원현황")      # 더 이상 올리지 않는 표의 줄은 세지 않는다
 
 
 JSON_SCHEMA = 1     # 위젯(apps/widget)이 읽는 판. 칸을 지우거나 뜻을 바꾸면 올린다(더하기만 하면 그대로)
