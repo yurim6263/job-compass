@@ -60,6 +60,15 @@ def link_target(cell):
     return inner.split("|")[0]
 
 
+def posting_title(cell):
+    """'공고' 칸에 보이는 글자 = 공고에 적힌 직무명. `[[문서|직무명]]`·`[직무명](주소)`·그냥 글자. 직무명이 없으면 빈 글자."""
+    t = cell.strip().replace("\\|", "|")
+    m = re.match(r"^\[\[.+?\|(.+)\]\]$", t) or re.match(r"^\[(?!\[)(.+?)\]\(.+\)$", t)
+    if m:
+        return m.group(1).strip()
+    return "" if t.startswith(("[[", "http", "<")) else t
+
+
 def score_of(fit):
     m = re.match(r"^(\d{1,3}) ", fit.strip())
     return int(m.group(1)) if m else None
@@ -433,7 +442,7 @@ def to_json(b, now):
         r = i["row"]
         return {"company": r["기업명"], "job": r["직무"], "id": r["공고 ID"], "state": r["진행상태"], "fit": r["적합도"],
                 "deadline": i["deadline"].isoformat() if i["deadline"] else None, "steps": i["steps"], "doc": doc_of(r),
-                "status_date": r["상태일"],
+                "status_date": r["상태일"], "title": posting_title(r["공고"]),
                 **({"wait_days": i["wait_days"], "alert": i["alert"], **({"open_ended": True} if i.get("open_ended") else {})} if "wait_days" in i else {})}
 
     def cand(c):

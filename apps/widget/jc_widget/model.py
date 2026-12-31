@@ -158,7 +158,7 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, m
         prog.append({"company": i.get("company", ""), "state": "지원 전" if state == "Not started" else state,
                      "deadline": dl, "tone": tone, "doc": i.get("doc")})
     recent = sorted(wait, key=lambda i: str(i.get("status_date") or ""), reverse=True)    # 최근에 낸 것부터
-    waits = [{"company": i.get("company", ""), "job": i.get("job", ""), "applied": _month_day(i.get("status_date"))}
+    waits = [{"company": i.get("company", ""), "job": i.get("title") or i.get("job", ""), "applied": _month_day(i.get("status_date"))}
              for i in recent[:max_wait]]
     actions = [f"{a.get('company', '')} — {str(a.get('do', '')).replace('`', '')}" for a in d.get("next_actions", [])[:max_actions]]
     scan = s.get("last_scan", "기록 없음")

@@ -330,3 +330,22 @@ class RollingWithDeadlineWaitTest(VaultCase):
         j, _ = self._json((date.today() + timedelta(days=15)).isoformat())
         w = {i["company"]: i for i in j["wait_result"]}
         self.assertFalse(w["상시마감사"]["alert"])
+
+
+class WaitTitleTest(VaultCase):
+    """결과 대기에는 직무 분류(LLM응용 등)가 아니라 공고에 적힌 직무명과 지원일을 보여 준다."""
+
+    def test_title_and_applied_date(self):
+        self.add_row("제목사", job="LLM응용", id_="t:1", link="[[채용공고_제목사\\|AI 서비스 백엔드 개발자]]")
+        self.add_row("무제사", job="LLM응용", id_="t:2")
+        for c in ("제목사", "무제사"):
+            r = self.run_script("status_table.py", "set-status", "--company", c, "--state", "지원완료")
+            self.assertEqual(r.code, 0, r.text)
+        r = self.run_script("dashboard.py", "today", "--write")
+        self.assertEqual(r.code, 0, r.text)
+        data, _ = model.load_status(self.vault)
+        v = model.panel_view(data, model.summarize(data))
+        w = {i["company"]: i for i in v["waits"]}
+        self.assertEqual(w["제목사"]["job"], "AI 서비스 백엔드 개발자")
+        self.assertEqual(w["무제사"]["job"], "LLM응용", "공고 칸이 비면 직무 분류")
+        self.assertTrue(w["제목사"]["applied"].endswith("지원"))
