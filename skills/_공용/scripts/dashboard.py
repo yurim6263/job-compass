@@ -199,9 +199,9 @@ def view_pages(b, now):
         score = c.get("점수", "").strip()
         head = score.split()[0] if score else ""
         gate = " 🚫" + score.split("🚫", 1)[1].strip() if "🚫" in score else ""
-        link = c.get("링크", "").strip().strip("<>")
+        link = J.web_url(c.get("링크"), c.get("공고 ID"))
         return [(head if head.isdigit() else "–") + gate, c.get("회사", ""), c.get("공고", ""), dl,
-                f"[열기]({link})" if link.startswith(("http://", "https://")) else ""]
+                f"[열기]({link})" if link else ""]
 
     def open_row(i):
         r = i["row"]
@@ -535,7 +535,7 @@ def to_json(b, now):
     def cand(c):
         m = re.match(r"^(\d{4}-\d{2}-\d{2})", c.get("서류마감(D-n)", "").strip())
         return {"company": c.get("회사", ""), "title": c.get("공고", ""), "id": c.get("공고 ID", ""), "direction": c.get("방향", ""),
-                "score": c.get("점수", ""), "link": c.get("링크", ""), "deadline": m.group(1) if m else None}
+                "score": c.get("점수", ""), "link": J.web_url(c.get("링크"), c.get("공고 ID")), "deadline": m.group(1) if m else None}
     return {"schema": JSON_SCHEMA, "generated_at": now.isoformat(timespec="minutes"), "today": b["today"].isoformat(), "timezone": "KST",
             "files": {"candidates": CAND.as_posix(), "today": OUT_MD.as_posix(), "ledger": (AREA / "_수집기록.md").as_posix(),
                       **{f"view_{k}": view_path(k).as_posix() for k in VIEWS}},

@@ -369,11 +369,13 @@ def cmd_ingest(a):
         ledger.append({"날짜": today.isoformat(), "회사": it.get("company", ""), "공고": it.get("title", ""),
                        "공고 ID": (it.get("id") or "").strip() or "—", "링크": it.get("url", ""), "지역": it.get("region", ""),
                        "걸러낸 이유": why})
-    same_firm = []
+    same_firm, no_url = [], []
+    stats["주소 없음"] = 0
     for it in items:
         cid = (it.get("id") or "").strip()
         title, comp = it.get("title", ""), it.get("company", "")
-        if (cid and (cid in seen or id_in_raw(cid, raw_text))) or it.get("url", "").strip() in rejected_links:
+        it["url"] = J.web_url(it.get("url"), cid)        # 빠졌거나 반쪽이면 공고 ID로 만든다
+        if (cid and (cid in seen or id_in_raw(cid, raw_text))) or (it["url"] and it["url"] in rejected_links):
             stats["중복"] += 1
             continue
         dl = None
@@ -402,6 +404,10 @@ def cmd_ingest(a):
         if len(added) >= cond["N"]:
             stats["상한 초과"] += 1
             continue
+        if not it["url"]:                               # 열어 볼 수 없는 공고는 올리지 않는다(기록도 안 해 다시 수집할 수 있게)
+            stats["주소 없음"] += 1
+            no_url.append(f"{comp} · {title}")
+            continue
         why = [match_note(title, cond)] if match_level(title, cond) else []
         if dl is None:
             why.append("마감 여부 미확인")
@@ -418,7 +424,7 @@ def cmd_ingest(a):
         added.append(d)
         if cid:
             seen.add(cid)
-    res = {"added": len(added), "filtered": len(ledger), "stats": stats, "same_posting_maybe": same_firm, "more_exists": stats["상한 초과"] > 0,
+    res = {"added": len(added), "filtered": len(ledger), "stats": stats, "same_posting_maybe": same_firm, "no_url": no_url, "more_exists": stats["상한 초과"] > 0,
            "rows": [{"id": d["공고 ID"], "company": d["회사"], "title": d["공고"], "direction": d["방향"], "deadline": d["서류마감(D-n)"]} for d in added]}
     if a.dry:
         res["dry"] = True
@@ -427,7 +433,7 @@ def cmd_ingest(a):
     if added:
         save(added + main, past)
     ledger_add(ledger)
-    log_line(f"수집 후보 {len(items)}건 → 추가 {len(added)} · 걸러 기록 {len(ledger)}(볼 필요 낮음 {stats['볼 필요 낮음']}) · 중복 {stats['중복']} · 마감 지남 {stats['마감 지남']} · 경력 제외 {stats['경력 제외']} · 학력 제외 {stats['학력 제외']} · 제외 조건 {stats['제외 조건']}" + (" · 더 있음(상한 초과)" if res["more_exists"] else ""))
+    log_line(f"수집 후보 {len(items)}건 → 추가 {len(added)} · 걸러 기록 {len(ledger)}(볼 필요 낮음 {stats['볼 필요 낮음']}) · 중복 {stats['중복']} · 마감 지남 {stats['마감 지남']} · 경력 제외 {stats['경력 제외']} · 학력 제외 {stats['학력 제외']} · 제외 조건 {stats['제외 조건']} · 주소 없음 {stats['주소 없음']}" + (" · 더 있음(상한 초과)" if res["more_exists"] else ""))
     print(json.dumps(res, ensure_ascii=False, indent=1))
     return 0
 
@@ -688,13 +694,6 @@ def cmd_restore(a):
     return 0
 
 
-def table_url(pid):
-    site, _, n = (pid or "").partition(":")
-    return {"jobkorea": f"https://www.jobkorea.co.kr/Recruit/GI_Read/{n}",
-            "saramin": f"https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx={n}",
-            "wanted": f"https://www.wanted.co.kr/wd/{n}"}.get(site, "")
-
-
 def cmd_from_table(a):
     today = J.today_kst()
     t = J.Table()
@@ -731,7 +730,7 @@ def cmd_from_table(a):
     cand = {"상태": "점수" if re.match(r"^\d", r["적합도"].strip()) else "새로", "회사": r["기업명"], "공고": title or r["직무"],
             "방향": "일치", "지역": r["지역"] or "미기재", "서류마감(D-n)": dl or "마감일 미정",
             "선별 근거": f"현황표에서 되돌림 {today.isoformat()} · 공고 문서 [[{target}]]" if m else f"현황표에서 되돌림 {today.isoformat()}",
-            "점수": r["적합도"], "링크": table_url(r["공고 ID"]), "공고 ID": r["공고 ID"] or "—", "발견일": today.isoformat()}
+            "점수": r["적합도"], "링크": J.web_url("", r["공고 ID"]), "공고 ID": r["공고 ID"] or "—", "발견일": today.isoformat()}
     print(f"[{'적용' if a.apply else '미리보기'}] 현황표 → 후보함: {r['기업명']} · {r['직무']} · {r['공고 ID']} · 적합도 {r['적합도'] or '—'}")
     print(f"  후보함에 넣을 줄: [{cand['상태']}] {cand['회사']} · {cand['공고']} · 마감 {cand['서류마감(D-n)']} · 점수 {cand['점수'] or '—'}")
     print("  현황표에서는 이 행만 빠진다(고치기 전 사본은 Areas/취업/_백업/). raw·wiki·output 공고 문서는 그대로 둔다.")

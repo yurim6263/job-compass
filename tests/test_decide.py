@@ -32,6 +32,19 @@ class DecideTest(VaultCase):
         self.run_script("candidates.py", "expire", "--today", "2098-12-01")
         self.assertIn("| 관심 | 가사 |", self.read(CAND).split("## 후보함_지난")[0], "수락한 것은 오래돼도 접지 않는다")
 
+    def test_every_candidate_gets_an_address(self):
+        self.write_json("more.json", [
+            {"company": "라사", "title": "AI 데이터 신입", "url": "", "id": "jobkorea:77", "deadline": "2099-01-20", "region": "서울"},
+            {"company": "마사", "title": "AI 데이터 신입", "url": "/Recruit/GI_Read/88", "id": "jobkorea:88", "deadline": "2099-01-21", "region": "서울"},
+            {"company": "바사", "title": "AI 데이터 신입", "url": "", "id": "", "deadline": "2099-01-22", "region": "서울"}])
+        r = self.run_script("candidates.py", "ingest", "more.json")
+        self.assertEqual(json.loads(r.out)["no_url"], ["바사 · AI 데이터 신입"])
+        text = self.read(CAND)
+        self.assertIn("https://www.jobkorea.co.kr/Recruit/GI_Read/77", text)
+        self.assertIn("https://www.jobkorea.co.kr/Recruit/GI_Read/88", text)
+        self.assertNotIn("바사", text)
+        self.assertNotIn("바사", self.read(LEDGER) if self.path(LEDGER).exists() else "", "다음에 주소와 함께 다시 들어올 수 있게")
+
     def test_undo_restores_rejected_row(self):
         self.run_script("candidates.py", "reject", "--id", "t:2")
         self.assertEqual(self.run_script("candidates.py", "undo").code, 0)
