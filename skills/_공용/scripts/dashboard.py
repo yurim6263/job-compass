@@ -6,6 +6,9 @@
   python -I -X utf8 dashboard.py steps --id jobkorea:123                 # 한 건의 단계 체크리스트와 다음 행동 (공고 ID가 `—`인 행은 --company [--job])
   python -I -X utf8 dashboard.py stats [--today YYYY-MM-DD]              # 통계(분모와 표본 크기를 함께)
 
+--write 는 옵시디언에서 볼 "보기" 4쪽(Areas/취업/보기/새 후보·진행 중·마감 임박·결과 대기.md)도 다시 만든다(2026-12-31 사용자 결정).
+  원본 문서·표는 옮기지 않고, 위젯의 숫자 칸을 누르면 이 쪽들이 열린다.
+
 규칙(기획 07): 순서 고정 = 먼저 볼 것 → 마감 임박(D-7) → 7일 넘게 변화 없음 → 새 후보 → 진행 중 → 다음 행동.
   단계 체크리스트는 파일을 실제로 찾아서 정한다(링크가 끊겼으면 ✗가 아니라 `링크 끊김`).
   이 스크립트는 현황표·후보함·wiki·output 을 고치지 않는다.
@@ -26,6 +29,8 @@ AREA = Path("Areas/취업")
 CAND = AREA / "공고 후보함.md"
 OUT_MD = AREA / "오늘 현황.md"
 OUT_JSON = AREA / "_widget" / "오늘 현황.json"
+VIEW_DIR = AREA / "보기"
+VIEWS = {"new": "새 후보", "progress": "진행 중", "due": "마감 임박", "wait": "결과 대기"}    # 위젯 숫자 칸 순서와 같다
 STALE_DAYS = 7
 SOON_DAYS = 7
 WAIT_ALERT_DAYS = 14   # 2026-11-30 사용자 결정: 지원완료 건의 "결과 확인" 알림은 마감 뒤 14일까지만. 그 뒤는 알림 없이 결과 대기 목록에만 남는다
@@ -152,6 +157,82 @@ def read_candidates(today):
             continue
         rows.append({k: (c[i] if i < len(c) else "") for i, k in enumerate(cols)})
     return rows
+
+
+# ---------- 보기 4쪽 ----------
+def view_path(key):
+    return VIEW_DIR / f"{VIEWS[key]}.md"
+
+
+def md_table(cols, rows):
+    if not rows:
+        return "없음\n"
+    L = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    L += ["| " + " | ".join(J.cell(v) for v in r) + " |" for r in rows]
+    return "\n".join(L) + "\n"
+
+
+def view_date(d, today):
+    return f"{d.strftime('%m/%d')} ({d_label(d, today)})" if d else "미정"
+
+
+def doc_links(row):
+    """그 행의 문서 링크: 공고 정리 + 메모에 있는 링크(지원 준비 등). 별칭을 짧게 붙인다"""
+    out = []
+    t = link_target(row["공고"])
+    if t:
+        out.append(f"[[{t}|공고]]")
+    for inner in re.findall(r"\[\[(.+?)\]\]", row.get("메모", "").replace("\\|", "|")):
+        target, _, alias = inner.partition("|")
+        out.append(f"[[{target}|{alias or '문서'}]]")
+    return " · ".join(out)
+
+
+def view_pages(b, now):
+    """{키: 마크다운}. 숫자는 위젯 숫자 칸과 같다."""
+    today = b["today"]
+    title = lambda r: posting_title(r["공고"]) or r["직무"]
+
+    def cand_row(c):
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})", c.get("서류마감(D-n)", "").strip())
+        dl = view_date(J.parse_date(m.group(1)), today) if m else "미정"
+        score = c.get("점수", "").strip()
+        head = score.split()[0] if score else ""
+        gate = " 🚫" + score.split("🚫", 1)[1].strip() if "🚫" in score else ""
+        link = c.get("링크", "").strip().strip("<>")
+        return [(head if head.isdigit() else "–") + gate, c.get("회사", ""), c.get("공고", ""), dl,
+                f"[열기]({link})" if link.startswith(("http://", "https://")) else ""]
+
+    def open_row(i):
+        r = i["row"]
+        return [r["기업명"], title(r), "지원 전" if r["진행상태"] == "Not started" else r["진행상태"],
+                view_date(i["deadline"], today), doc_links(r)]
+
+    def sent(i):
+        try:
+            return J.parse_date(i["row"]["상태일"])
+        except ValueError:
+            return None
+
+    cands = b.get("cands", [])
+    inprog = b.get("inprog", [])
+    due = b.get("overdue", []) + b.get("urgent", [])
+    wait = sorted(b.get("wait_result", []), key=lambda i: (sent(i) is not None, sent(i) or today), reverse=True)
+    wait_rows = [[i["row"]["기업명"], title(i["row"]), sent(i).strftime("%m/%d") if sent(i) else "", view_date(i["deadline"], today),
+                  doc_links(i["row"])] for i in wait]
+    open_cols = ["회사", "직무명", "상태", "마감", "문서"]
+    parts = {"new": (len(cands), ["점수", "회사", "직무명", "마감", "공고"], [cand_row(c) for c in cands]),
+             "progress": (len(inprog), open_cols, [open_row(i) for i in inprog]),
+             "due": (len(due), open_cols, [open_row(i) for i in due]),
+             "wait": (len(wait), ["회사", "직무명", "지원일", "마감", "문서"], wait_rows)}
+    nav = " · ".join(f"[[{view_path(k).with_suffix('').as_posix()}|{VIEWS[k]} {parts[k][0]}]]" for k in VIEWS)
+    foot = {"new": "지원하려면 `/job-posting <공고 링크>`. 원본 목록: [[Areas/취업/공고 후보함|공고 후보함]]",
+            "progress": "상태 바꾸기는 `/job-flow` 에 말하기(\"서류합 됐어\").",
+            "due": f"지원 전인데 마감이 {SOON_DAYS}일 안이거나 지난 건.",
+            "wait": "지원을 낸 뒤 결과를 기다리는 건. 결과가 오면 `/job-flow` 에 말하기."}
+    return {k: "\n".join([f"> 자동으로 만드는 보기 전용 쪽({now.strftime('%m/%d %H:%M')} 기준). 여기서 고치면 다음에 덮어써집니다.",
+                           "", nav, "", f"## {VIEWS[k]} {n}건", "", md_table(cols, rows), foot[k], ""])
+            for k, (n, cols, rows) in parts.items()}
 
 
 def suggest(row, steps, today):
@@ -450,7 +531,8 @@ def to_json(b, now):
         return {"company": c.get("회사", ""), "title": c.get("공고", ""), "id": c.get("공고 ID", ""), "direction": c.get("방향", ""),
                 "score": c.get("점수", ""), "link": c.get("링크", ""), "deadline": m.group(1) if m else None}
     return {"schema": JSON_SCHEMA, "generated_at": now.isoformat(timespec="minutes"), "today": b["today"].isoformat(), "timezone": "KST",
-            "files": {"candidates": CAND.as_posix(), "today": OUT_MD.as_posix(), "ledger": (AREA / "_수집기록.md").as_posix()},
+            "files": {"candidates": CAND.as_posix(), "today": OUT_MD.as_posix(), "ledger": (AREA / "_수집기록.md").as_posix(),
+                      **{f"view_{k}": view_path(k).as_posix() for k in VIEWS}},
             "counts": {"in_progress": len(b.get("inprog", [])), "closed": b.get("closed", 0), "urgent": len(b.get("urgent", [])),
                        "overdue": len(b.get("overdue", [])), "wait_result": len(b.get("wait_result", [])),
                        "wait_alert": sum(1 for i in b.get("wait_result", []) if i.get("alert")),
@@ -484,7 +566,10 @@ def cmd_today(a):
                           encoding="utf-8", newline="\n")
         OUT_JSON.parent.mkdir(parents=True, exist_ok=True)
         OUT_JSON.write_text(json.dumps(to_json(b, now), ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
-        print(f"(사본 갱신: {OUT_MD} · {OUT_JSON})")
+        VIEW_DIR.mkdir(parents=True, exist_ok=True)
+        for k, page in view_pages(b, now).items():
+            view_path(k).write_text(page, encoding="utf-8", newline="\n")
+        print(f"(사본 갱신: {OUT_MD} · {OUT_JSON} · {VIEW_DIR.as_posix()}/ 4쪽)")
     return 0
 
 
