@@ -79,18 +79,28 @@ class ModelTest(unittest.TestCase):
         s = {"urgent": 2, "overdue": 1, "new_today": 2, "new_total": 7, "in_progress": 1, "notion": "on", "notion_pending": 1,
              "last_scan": "11/02 08:00 성공", "notes": [], "generated": "11/02 09:44"}
         v = model.panel_view(data, s, today=date(2026, 11, 2))
-        self.assertEqual(v["stats"][0][:2], ("마감 임박", 3))
-        self.assertTrue(v["stats"][0][3])
-        self.assertEqual([t for t, _ in v["alerts"]], ["red", "amber"])
-        self.assertIn("다사 서류마감 D-2", v["alerts"][1][1], "가장 가까운 마감 하나")
+        self.assertEqual([x[:2] for x in v["stats"]], [("새 후보", 7), ("진행 중", 1), ("마감 임박", 3), ("결과 대기", 0)])
+        self.assertNotIn("alerts", v, "급한 일 줄은 없앰")
         self.assertEqual((v["cands"][0]["score"], v["cands"][0]["gate"]), (62, "🚫경력 필수"))
         self.assertIsNone(v["cands"][1]["score"])
         self.assertIsNone(v["cands"][1]["link"], "http(s) 아닌 링크는 버림")
+        self.assertEqual((v["cands"][1]["deadline"], v["cands"][1]["tone"]), ("11/20 · D-18", "grey"))
         self.assertEqual(v["more"], 5)
-        self.assertEqual(v["prog"][0]["steps"], [True, True, False, True, False, True])
-        self.assertEqual(v["prog"][0]["tone"], "amber")
+        self.assertEqual((v["prog"][0]["deadline"], v["prog"][0]["tone"]), ("11/05 · D-3", "amber"))
         self.assertEqual(v["actions"], ["나사 — /cover-letter 첨삭"])
         self.assertEqual(v["foot"], "수집 11/02 08:00 성공 · 노션 켜짐 · 밀린 반영 1")
+
+    def test_panel_wait_list(self):
+        data = {"wait_result": [{"company": f"{n}사", "job": "데이터", "status_date": f"2026-10-0{n}"} for n in (1, 2, 3, 4)]
+                + [{"company": "옛사"}],
+                "in_progress": [{"company": "라사", "state": "Not started", "deadline": "2026-11-01"}]}
+        v = model.panel_view(data, {"in_progress": 1}, today=date(2026, 11, 2))
+        self.assertEqual(v["stats"][3][:2], ("결과 대기", 5))
+        self.assertEqual([(w["company"], w["applied"]) for w in v["waits"]], [("4사", "10/04 지원"), ("3사", "10/03 지원"), ("2사", "10/02 지원")])
+        self.assertEqual(v["wait_more"], 2)
+        self.assertEqual((v["prog"][0]["state"], v["prog"][0]["tone"]), ("지원 전", "red"))
+        old = model.panel_view({"wait_result": [{"company": "옛사"}]}, {}, today=date(2026, 11, 2))
+        self.assertEqual(old["waits"], [{"company": "옛사", "job": "", "applied": ""}], "지원일 칸이 없는 옛 JSON")
 
     def test_notify_only_increases_once(self):
         def s(new=0, urgent=0, overdue=0, fail=False):
@@ -233,19 +243,13 @@ class WaitResultTest(VaultCase):
         self.assertEqual(j["counts"]["urgent"], 1)
         self.assertEqual(j["counts"]["overdue"], 0)
 
-    def test_panel_merges_wait_alert(self):
+    def test_panel_lists_wait_result(self):
         data, _ = model.load_status(self.vault)
         v = model.panel_view(data, model.summarize(data), today=date(2026, 11, 2))
-        waits = [t for tone, t in v["alerts"] if tone == "blue"]
-        self.assertEqual(waits, ["결과 확인 1건 · A사(D+13)"], "알림은 한 줄로 합치고 14일 안만")
-        self.assertEqual(v["wait"], "결과 대기 3건 · B사, A사, C사")
+        self.assertEqual(v["stats"][3][:2], ("결과 대기", 3))
+        self.assertEqual(sorted(w["company"] for w in v["waits"]), ["A사", "B사", "C사"])
+        self.assertTrue(all(w["job"] and w["applied"].endswith("지원") for w in v["waits"]))
         self.assertEqual([p["company"] for p in v["prog"]], ["D사"])
-
-    def test_old_json_without_alert_field(self):
-        """alert 칸이 없는 옛 JSON(마감 지난 지원완료만 들어 있던 때)도 같은 규칙으로 읽는다."""
-        data = {"wait_result": [{"company": "X사", "deadline": "2026-10-25"}, {"company": "Y사", "deadline": "2026-09-01"}]}
-        v = model.panel_view(data, {"in_progress": 0}, today=date(2026, 11, 2))
-        self.assertEqual([t for tone, t in v["alerts"] if tone == "blue"], ["결과 확인 1건 · X사(D+8)"])
 
 
 class ScanWarnCompactTest(unittest.TestCase):
@@ -295,14 +299,6 @@ class OpenEndedWaitTest(VaultCase):
         self.assertEqual((w["상시사"]["wait_days"], w["상시사"]["alert"]), (15, False))
         self.assertEqual(j["counts"]["wait_alert"], 0)
 
-    def test_panel_shows_open_ended(self):
-        today = date.today()
-        self._json(today.isoformat())
-        data, _ = model.load_status(self.vault)
-        v = model.panel_view(data, model.summarize(data), today=today)
-        waits = [t for tone, t in v["alerts"] if tone == "blue"]
-        self.assertEqual(waits, ["결과 확인 2건 · 상시사(D+0), 옛상시사(D+0)"])
-
 
 class RollingWithDeadlineWaitTest(VaultCase):
     """2026-12-22 사용자 결정: 상시·수시채용은 접수 마감이 남아 있어도 제출일부터 14일 동안 결과 확인 알림."""
@@ -335,10 +331,21 @@ class RollingWithDeadlineWaitTest(VaultCase):
         w = {i["company"]: i for i in j["wait_result"]}
         self.assertFalse(w["상시마감사"]["alert"])
 
-    def test_panel_counts_rolling_with_deadline(self):
-        today = date.today()
-        self._json(today.isoformat())
+
+class WaitTitleTest(VaultCase):
+    """결과 대기에는 직무 분류(LLM응용 등)가 아니라 공고에 적힌 직무명과 지원일을 보여 준다."""
+
+    def test_title_and_applied_date(self):
+        self.add_row("제목사", job="LLM응용", id_="t:1", link="[[채용공고_제목사\\|AI 서비스 백엔드 개발자]]")
+        self.add_row("무제사", job="LLM응용", id_="t:2")
+        for c in ("제목사", "무제사"):
+            r = self.run_script("status_table.py", "set-status", "--company", c, "--state", "지원완료")
+            self.assertEqual(r.code, 0, r.text)
+        r = self.run_script("dashboard.py", "today", "--write")
+        self.assertEqual(r.code, 0, r.text)
         data, _ = model.load_status(self.vault)
-        v = model.panel_view(data, model.summarize(data), today=today)
-        waits = [t for tone, t in v["alerts"] if tone == "blue"]
-        self.assertEqual(waits, ["결과 확인 1건 · 상시마감사(D+0)"])
+        v = model.panel_view(data, model.summarize(data))
+        w = {i["company"]: i for i in v["waits"]}
+        self.assertEqual(w["제목사"]["job"], "AI 서비스 백엔드 개발자")
+        self.assertEqual(w["무제사"]["job"], "LLM응용", "공고 칸이 비면 직무 분류")
+        self.assertTrue(w["제목사"]["applied"].endswith("지원"))

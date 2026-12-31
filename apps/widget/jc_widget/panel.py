@@ -1,17 +1,18 @@
-"""현황 창 A안(2026-11-02 사용자 확정): 탭 옆에 펼쳐지는 테두리 없는 밝은 유리 패널(88%).
-숫자 카드 3개 · 급한 일 줄 · 새 후보 · 진행 중(단계 점) · 다음 할 일 · 아래 줄. 직접 그리고, 누를 수 있는 곳은 영역으로 기억한다.
+"""현황 창 시안 A(2026-12-31 사용자 확정): 탭 옆에 펼쳐지는 테두리 없는 밝은 유리 패널(90%).
+숫자 카드 4개 · 새 후보 · 진행 중 · 결과 대기 · 할 일 · 아래 줄. 직접 그리고, 누를 수 있는 곳은 영역으로 기억한다.
 읽기 전용: 버튼은 문서·공고 열기와 다시 읽기뿐이다.
 """
 import time
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 INK, SUB, MUTE, LINE, LINKC = "#1f2933", "#52606d", "#7b8794", "#e4e7eb", "#3b5bdb"
 TONES = {"amber": "#f59f00", "coral": "#ff6b6b", "blue": "#4c6ef5", "red": "#e03131", "green": "#2f9e44", "grey": "#7b8794"}
-PANEL_ALPHA = 0.88
-W = 340
+CARD_INK = {"coral": "#e8590c", "blue": "#3b5bdb", "amber": "#b35c00"}
+PANEL_ALPHA = 0.90
+W = 440
 PAD = 18
 
 
@@ -90,16 +91,23 @@ class GlassPanel(QWidget):
             p.drawLine(QPointF(x + 11, y + 13.5), QPointF(x + 15, y + 13.5))
 
     def _section(self, p, y, title, right=None):
-        self._text(p, PAD, y, 160, title, 12, SUB, True)
+        self._text(p, PAD, y, 160, title, 13, INK, True)
         if right:
-            self._text(p, PAD, y, W - PAD * 2, right, 10, MUTE, False, Qt.AlignRight)
-        return y + 24
+            self._text(p, PAD, y, W - PAD * 2, right, 11, MUTE, False, Qt.AlignRight)
+        return y + 26
 
-    def _sep(self, p, y):
+    def _card(self, p, y, h):
+        """줄 하나를 담는 옅은 흰 카드"""
         if p is not None:
-            p.setPen(QPen(QColor(LINE), 1))
-            p.drawLine(QPointF(PAD, y), QPointF(W - PAD, y))
-        return y + 10
+            p.setPen(QPen(QColor(31, 41, 51, 20), 1))
+            p.setBrush(QColor(255, 255, 255, 190))
+            p.drawRoundedRect(QRectF(PAD, y, W - PAD * 2, h), 11, 11)
+
+    def _pill(self, p, right, y, t, tone):
+        """오른쪽 끝을 맞춘 알약. 폭을 돌려준다"""
+        w = self._chip(None, 0, 0, t, tone, 11)
+        self._chip(p, right - w, y, t, tone, 11)
+        return w
 
     def _link(self, p, x, y, w, t, kind, value, align=Qt.AlignLeft):
         f = font(10, True)
@@ -112,18 +120,20 @@ class GlassPanel(QWidget):
     def _layout(self, p):
         self.hits = []
         v = self.view or {}
+        inner = W - PAD * 2
+        right = W - PAD - 10                # 카드 안 오른쪽 끝
         y = 14.0
-        self._text(p, PAD, y, 200, "취업 현황", 16, INK, True)
+        self._text(p, PAD, y, 200, "취업 현황", 18, INK, True)
         # 지금 수집 버튼(W4) — 수집 중이면 회색 글자만
         scanning = v.get("scanning")
         label = "수집 중…" if scanning else "지금 수집"
-        bx = PAD + 84
+        bx = PAD + 92
         bw = self._chip(None, 0, 0, label, "blue", 10)
-        self._chip(p, bx, y + 2, label, "grey" if scanning else "blue", 10)
+        self._chip(p, bx, y + 4, label, "grey" if scanning else "blue", 10)
         if not scanning and self.on_scan:
-            self.hits.append((QRectF(bx, y + 2, bw, 18), "scan", None))
-        self._text(p, PAD, y + 2, W - PAD * 2 - 26, f"{v.get('generated', '?')} 기준", 11, SUB, False, Qt.AlignRight)
-        rr = QRectF(W - PAD - 20, y, 22, 22)
+            self.hits.append((QRectF(bx, y + 4, bw, 18), "scan", None))
+        self._text(p, PAD, y + 4, inner - 28, f"{v.get('generated', '?')} 기준", 11, SUB, False, Qt.AlignRight)
+        rr = QRectF(W - PAD - 22, y + 2, 22, 22)
         self.hits.append((rr, "refresh", None))
         if p is not None:
             p.setPen(QPen(QColor(SUB), 1.6, Qt.SolidLine, Qt.RoundCap))
@@ -131,117 +141,118 @@ class GlassPanel(QWidget):
             p.drawArc(QRectF(rr.left() + 5, rr.top() + 5, 12, 12), 60 * 16, 290 * 16)
             p.drawLine(QPointF(rr.left() + 17, rr.top() + 5), QPointF(rr.left() + 17, rr.top() + 9.5))
             p.drawLine(QPointF(rr.left() + 17, rr.top() + 9.5), QPointF(rr.left() + 12.5, rr.top() + 9.5))
-        y += 34
+        y += 38
         notes = ([("warn", self.problem)] if self.problem else []) + list(v.get("notes", []))
         for level, t in notes[:2]:
-            self._text(p, PAD, y, W - PAD * 2, ("⛔ " if level == "error" else "⚠ ") + t, 10,
+            self._text(p, PAD, y, inner, ("⛔ " if level == "error" else "⚠ ") + t, 11,
                        TONES["red"] if level == "error" else "#8a5a00", True)
-            y += 18
+            y += 19
         if notes:
             y += 4
-        # 숫자 카드
-        cw = (W - PAD * 2 - 16) / 3
+        # 숫자 카드 4개
+        cw = (inner - 24) / 4
         for i, (label, n, tone, hot) in enumerate(v.get("stats", [])):
             r = QRectF(PAD + i * (cw + 8), y, cw, 56)
             if p is not None:
-                c = QColor(TONES[tone])
-                bg = QColor(c)
-                bg.setAlpha(38)
+                bg = QColor(TONES[tone])
+                bg.setAlpha(36)
                 p.setPen(Qt.NoPen)
-                p.setBrush(bg if hot else QColor(0, 0, 0, 11))
-                p.drawRoundedRect(r, 10, 10)
-            self._text(p, r.left() + 10, r.top() + 6, cw - 14, label, 10, SUB)
-            self._text(p, r.left() + 10, r.top() + 22, cw - 14, str(n), 22, TONES[tone] if hot else INK, True)
-        y += 56 + 12
-        # 급한 일 줄
-        for tone, t in v.get("alerts", []):
-            r = QRectF(PAD - 4, y, W - PAD * 2 + 8, 30)
-            if p is not None:
-                c = QColor(TONES[tone])
-                c.setAlpha(34)
-                p.setPen(Qt.NoPen)
-                p.setBrush(c)
-                p.drawRoundedRect(r, 8, 8)
-            mark, color = {"amber": ("⚠", "#8a5a00"), "blue": ("⏳", "#2f4fb3")}.get(tone, ("⚠", "#a61e1e"))
-            self._text(p, r.left() + 10, y + 5, r.width() - 20, mark + "  " + t, 11, color, True)
-            y += 36
-        if v.get("alerts"):
-            y += 4
+                p.setBrush(bg if hot else QColor(0, 0, 0, 12))
+                p.drawRoundedRect(r, 12, 12)
+            self._text(p, r.left() + 12, r.top() + 5, cw - 16, label, 11, SUB)
+            self._text(p, r.left() + 12, r.top() + 21, cw - 16, str(n), 23, CARD_INK[tone] if hot else INK, True)
+        y += 56 + 10
         # 새 후보
+        self._text(p, PAD, y, 160, "새 후보", 13, INK, True)
         if v.get("filtered") and v.get("files", {}).get("ledger"):
-            self._text(p, PAD, y, 160, "새 후보", 12, SUB, True)
-            self._link(p, PAD, y, W - PAD * 2, f"오늘 걸러냄 {v['filtered']}건 →", "doc", v["files"]["ledger"], Qt.AlignRight)
-            y += 24
+            self._link(p, PAD, y + 1, inner, f"오늘 걸러냄 {v['filtered']}건 →", "doc", v["files"]["ledger"], Qt.AlignRight)
         else:
-            y = self._section(p, y, "새 후보", "점수 높은 순")
+            self._text(p, PAD, y, inner, "점수 높은 순", 11, MUTE, False, Qt.AlignRight)
+        y += 26
         cands = v.get("cands", [])
-        from PySide6.QtGui import QFontMetrics
-        fm = QFontMetrics(font(12, True))
         for c in cands:
-            cw_ = min(fm.horizontalAdvance(c["company"]) + 2, 120)     # 회사 이름 길이에 맞춤(최대 120)
-            self._text(p, PAD, y, cw_, c["company"], 12, INK, True)
-            if c["score"] is not None:
-                chip_w = self._chip(None, 0, 0, str(c["score"]), "grey")
-                self._chip(p, W - PAD - 32 - chip_w, y + 1, str(c["score"]), score_tone(c["score"]))
-            else:
-                chip_w = self._chip(None, 0, 0, "점수 없음", "grey")
-                self._chip(p, W - PAD - 32 - chip_w, y + 1, "점수 없음", "grey")
-            tx = PAD + cw_ + 8
-            self._text(p, tx, y, W - PAD - 32 - chip_w - 6 - tx, c["title"], 11, SUB)
-            sub = c["deadline"] + (f"  ·  {c['gate']}" if c["gate"] else "")
-            self._text(p, PAD, y + 17, W - PAD * 2 - 34, sub, 10, MUTE)
+            self._card(p, y, 46)
+            tone = "grey" if c["score"] is None else score_tone(c["score"])
+            box = QRectF(PAD + 8, y + 5, 36, 36)
+            if p is not None:
+                bg = QColor(TONES[tone])
+                bg.setAlpha(40)
+                p.setPen(Qt.NoPen)
+                p.setBrush(bg)
+                p.drawRoundedRect(box, 9, 9)
+            ink = QColor(TONES[tone]).darker(125).name()
+            self._text(p, box.left(), box.top() + 1, 36, "–" if c["score"] is None else str(c["score"]), 15, ink, True, Qt.AlignHCenter)
+            self._text(p, box.left(), box.top() + 19, 36, "점수", 9, ink, False, Qt.AlignHCenter)
+            end = right
             if c["link"]:
-                self._icon_btn(p, W - PAD - 26, y - 1, "link", c["link"])
-            y += 40
+                self._icon_btn(p, right - 26, y + 11, "link", c["link"])
+                end = right - 34
+            pw = self._pill(p, end, y + 13, c["deadline"], c["tone"])
+            tx = PAD + 54
+            tw = end - pw - 8 - tx
+            self._text(p, tx, y + 4, tw, c["company"], 13, INK, True)
+            title = f"{c['gate']} · {c['title']}" if c["gate"] else c["title"]     # 경력 필수 등은 잘리지 않게 앞에
+            self._text(p, tx, y + 23, tw, title, 11, SUB)
+            y += 50
         if not cands:
-            self._text(p, PAD, y, W - PAD * 2, "새 후보가 없어요", 11, MUTE)
+            self._text(p, PAD, y, inner, "새 후보가 없어요", 11, MUTE)
             y += 24
         if v.get("more"):
-            self._link(p, PAD, y - 4, W - PAD * 2, f"그 밖에 {v['more']}건 · 후보함에서 보기 →", "doc", v["files"].get("candidates"))
+            self._link(p, PAD, y, inner, f"그 밖에 {v['more']}건 · 후보함에서 보기 →", "doc", v["files"].get("candidates"))
             y += 18
-        y = self._sep(p, y + 2)
         # 진행 중
-        y = self._section(p, y, "진행 중", "공고·점수·조사·자소서·방어맵·면접")
+        y = self._section(p, y + 6, "진행 중")
         prog = v.get("prog", [])
         for i in prog:
-            self._text(p, PAD, y, 70, i["company"], 12, INK, True)
-            self._chip(p, PAD + 74, y + 1, i["deadline"], i["tone"])
-            self._text(p, PAD + 74, y + 19, 120, i["state"], 10, SUB)
-            sx = W - PAD - 34 - 6 * 11 - 6
-            for k, done in enumerate(i["steps"]):
-                if p is not None:
-                    p.setPen(QPen(QColor("#9aa5b1"), 1.2))
-                    p.setBrush(QColor(TONES["blue"]) if done else Qt.NoBrush)
-                    p.drawEllipse(QPointF(sx + k * 11, y + 11), 3.6, 3.6)
-            self.hits.append((QRectF(sx - 6, y, 6 * 11 + 4, 22), "tip", i["steps_tip"]))
+            self._card(p, y, 34)
+            self._text(p, PAD + 10, y + 7, 96, i["company"], 13, INK, True)
+            end = right
             if i.get("doc"):
-                self._icon_btn(p, W - PAD - 26, y - 1, "doc", i["doc"])
-            y += 42
+                self._icon_btn(p, right - 26, y + 5, "doc", i["doc"])
+            end = right - 34                       # 문서가 없어도 알약 자리를 맞춤
+            pw = self._pill(p, end, y + 7, i["deadline"], i["tone"])
+            self._text(p, PAD + 116, y + 7, end - pw - 8 - (PAD + 116), i["state"], 12, SUB)
+            y += 38
         if not prog:
-            self._text(p, PAD, y, W - PAD * 2, "진행 중인 지원이 없어요", 11, MUTE)
+            self._text(p, PAD, y, inner, "진행 중인 지원이 없어요", 11, MUTE)
             y += 24
         if v.get("prog_more"):
-            self._text(p, PAD, y - 6, W - PAD * 2, f"그 밖에 {v['prog_more']}건", 10, MUTE)
-            y += 14
-        if v.get("wait"):
-            self._text(p, PAD, y - 4, W - PAD * 2, v["wait"], 10, MUTE)
+            self._text(p, PAD, y - 2, inner, f"그 밖에 {v['prog_more']}건", 11, MUTE)
             y += 16
-        # 다음 할 일
+        # 결과 대기
+        y = self._section(p, y + 6, "결과 대기")
+        waits = v.get("waits", [])
+        if waits:
+            self._card(p, y, 30 * len(waits))
+        for n, i in enumerate(waits):
+            if n and p is not None:
+                p.setPen(QPen(QColor(LINE), 1))
+                p.drawLine(QPointF(PAD + 1, y), QPointF(W - PAD - 1, y))
+            self._text(p, PAD + 10, y + 5, 96, i["company"], 13, INK, True)
+            self._text(p, PAD + 116, y + 5, right - 70 - (PAD + 116), i["job"], 12, SUB)
+            self._text(p, right - 68, y + 5, 68, i["applied"], 11, MUTE, False, Qt.AlignRight)
+            y += 30
+        if not waits:
+            self._text(p, PAD, y, inner, "결과를 기다리는 곳이 없어요", 11, MUTE)
+            y += 24
+        if v.get("wait_more"):
+            self._text(p, PAD, y + 3, inner, f"그 밖에 {v['wait_more']}건", 11, MUTE)
+            y += 19
+        # 할 일
         if v.get("actions"):
-            y = self._sep(p, y + 2)
-            y = self._section(p, y, "다음 할 일")
+            y = self._section(p, y + 8, "할 일")
             for n, t in enumerate(v["actions"], 1):
-                self._text(p, PAD, y, W - PAD * 2, f"{n}.  {t}", 11, INK)
-                y += 20
+                self._text(p, PAD, y, inner, f"{n}.  {t}", 12, INK)
+                y += 22
         # 아래 줄
         y += 10
-        self._text(p, PAD, y, 190, v.get("foot", ""), 10, MUTE)
+        self._text(p, PAD, y, 280, v.get("foot", ""), 11, MUTE)
         files = v.get("files", {})
         if files.get("today"):
-            self._link(p, PAD, y, W - PAD * 2, "오늘 현황", "doc", files["today"], Qt.AlignRight)
+            self._link(p, PAD, y, inner, "오늘 현황", "doc", files["today"], Qt.AlignRight)
         if files.get("candidates"):
-            self._link(p, PAD, y, W - PAD * 2 - 66, "후보함", "doc", files["candidates"], Qt.AlignRight)
-        return y + 30
+            self._link(p, PAD, y, inner - 66, "후보함", "doc", files["candidates"], Qt.AlignRight)
+        return y + 32
 
     def paintEvent(self, _e):
         p = QPainter(self)
@@ -279,10 +290,6 @@ class GlassPanel(QWidget):
     def mouseMoveEvent(self, e):
         kind, val = self._hit(e.position())
         self.setCursor(Qt.PointingHandCursor if kind in ("link", "doc", "refresh", "scan") else Qt.ArrowCursor)
-        if kind == "tip":
-            QToolTip.showText(e.globalPosition().toPoint(), val, self)
-        else:
-            QToolTip.hideText()
 
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.LeftButton:
