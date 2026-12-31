@@ -29,6 +29,14 @@ OUT_JSON = AREA / "_widget" / "오늘 현황.json"
 STALE_DAYS = 7
 SOON_DAYS = 7
 WAIT_ALERT_DAYS = 14   # 2026-11-30 사용자 결정: 지원완료 건의 "결과 확인" 알림은 마감 뒤 14일까지만. 그 뒤는 알림 없이 결과 대기 목록에만 남는다
+
+
+def rolling_posting(row):
+    """상시·수시채용 공고인가(공고 제목 링크나 메모에 '상시'·'수시'가 있는 행)."""
+    t = f"{row.get('공고', '')} {row.get('메모', '')}"
+    return "상시" in t or "수시" in t
+
+
 OPEN = [s for s in J.STATES if s not in J.CLOSED]
 
 
@@ -245,6 +253,16 @@ def build(today):
                     item["open_ended"] = True
                 except ValueError:
                     pass
+            elif not item["alert"] and dl is not None and dl >= today and rolling_posting(r):
+                # 2026-12-22 사용자 결정: 상시·수시채용은 접수기간 끝(마감)이 남아 있어도 결과가 마감 전에 올 수 있으니 제출일부터 14일 동안 결과 확인 알림
+                try:
+                    sent = (today - J.parse_date(r["상태일"])).days
+                except ValueError:
+                    sent = None
+                if sent is not None and 0 <= sent <= WAIT_ALERT_DAYS:
+                    item["wait_days"] = sent
+                    item["alert"] = True
+                    item["open_ended"] = True
             wait_result.append(item)
             continue
         inprog.append(item)
@@ -322,7 +340,9 @@ def render_today(b, now):
     first = []
     for i in b["wait_result"]:
         if i.get("alert"):
-            if i.get("open_ended"):
+            if i.get("open_ended") and i["deadline"]:
+                first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 상시채용(접수 마감 {d_label(i['deadline'], today)}) · 제출 후 {i['wait_days']}일")
+            elif i.get("open_ended"):
                 first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 마감 없음(상시) · 제출 후 {i['wait_days']}일")
             else:
                 first.append(f"  - 결과 확인: {i['row']['기업명']} — 지원 완료, 마감 후 {i['wait_days']}일 ({d_label(i['deadline'], today)})")

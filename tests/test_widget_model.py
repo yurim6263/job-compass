@@ -302,3 +302,43 @@ class OpenEndedWaitTest(VaultCase):
         v = model.panel_view(data, model.summarize(data), today=today)
         waits = [t for tone, t in v["alerts"] if tone == "blue"]
         self.assertEqual(waits, ["결과 확인 2건 · 상시사(D+0), 옛상시사(D+0)"])
+
+
+class RollingWithDeadlineWaitTest(VaultCase):
+    """2026-12-22 사용자 결정: 상시·수시채용은 접수 마감이 남아 있어도 제출일부터 14일 동안 결과 확인 알림."""
+
+    def setUp(self):
+        super().setUp()
+        self.future = (date.today() + timedelta(days=40)).isoformat()
+        self.add_row("상시마감사", id_="r:1", deadline=self.future)
+        self.add_row("일반사", id_="r:2", deadline=self.future)
+        r = self.run_script("status_table.py", "set-status", "--company", "상시마감사", "--state", "지원완료", "--note", "상시채용, 조기마감 가능")
+        self.assertEqual(r.code, 0, r.text)
+        r = self.run_script("status_table.py", "set-status", "--company", "일반사", "--state", "지원완료")
+        self.assertEqual(r.code, 0, r.text)
+
+    def _json(self, today):
+        r = self.run_script("dashboard.py", "today", "--today", today, "--write")
+        self.assertEqual(r.code, 0, r.text)
+        return json.loads(self.read("Areas/취업/_widget/오늘 현황.json")), r.text
+
+    def test_rolling_alerts_before_deadline_but_normal_does_not(self):
+        j, text = self._json(date.today().isoformat())
+        w = {i["company"]: i for i in j["wait_result"]}
+        self.assertEqual((w["상시마감사"]["wait_days"], w["상시마감사"]["alert"], w["상시마감사"].get("open_ended")), (0, True, True))
+        self.assertFalse(w["일반사"]["alert"])
+        self.assertEqual(j["counts"]["wait_alert"], 1)
+        self.assertIn("결과 확인: 상시마감사 — 지원 완료, 상시채용(접수 마감", text)
+
+    def test_rolling_alert_expires_after_14_days(self):
+        j, _ = self._json((date.today() + timedelta(days=15)).isoformat())
+        w = {i["company"]: i for i in j["wait_result"]}
+        self.assertFalse(w["상시마감사"]["alert"])
+
+    def test_panel_counts_rolling_with_deadline(self):
+        today = date.today()
+        self._json(today.isoformat())
+        data, _ = model.load_status(self.vault)
+        v = model.panel_view(data, model.summarize(data), today=today)
+        waits = [t for tone, t in v["alerts"] if tone == "blue"]
+        self.assertEqual(waits, ["결과 확인 1건 · 상시마감사(D+0)"])
