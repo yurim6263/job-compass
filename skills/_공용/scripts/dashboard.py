@@ -372,7 +372,9 @@ def build(today):
     if log.exists():
         scan_warn = compact_scan_warn([ln.strip("-• ").strip() for ln in log.read_text(encoding="utf-8").splitlines() if "연속 실패" in ln])
     cands = [c for c in read_candidates(today) if c.get("상태", "") in ("새로", "본문확보", "점수")]
-    cands.sort(key=lambda c: -(score_of(c.get("점수", "")) or -1))
+    # 직무명·용어 둘 다 맞은 후보(선별 근거에 둘 다 있음)를 위로, 그 안에서 점수순
+    cands.sort(key=lambda c: (-("직무명 " in c.get("선별 근거", "") and "용어 " in c.get("선별 근거", "")),
+                              -(score_of(c.get("점수", "")) or -1)))
     urgent.sort(key=lambda i: i["deadline"])
     overdue.sort(key=lambda i: i["deadline"])
     wait_result.sort(key=lambda i: (i["deadline"] is None, i["deadline"] or today, i["row"]["기업명"]))

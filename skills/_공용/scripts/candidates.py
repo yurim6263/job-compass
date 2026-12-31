@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import jc_job as J  # noqa: E402
+import jc_terms as T  # noqa: E402
 
 AREA = Path("Areas/취업")
 CAND = AREA / "공고 후보함.md"
@@ -119,7 +120,8 @@ def save(main, past):
 
 def read_conditions():
     out = {"queries": [], "exclude_keywords": [], "exclude_companies": [], "N": 20, "K": 3, "public": "끔", "regions": "", "types": "",
-           "role_exclude": list(ROLE_EXCLUDE), "score_min": SCORE_MIN, "fold_days": FOLD_DAYS, "allowed_regions": []}
+           "role_exclude": list(ROLE_EXCLUDE), "score_min": SCORE_MIN, "fold_days": FOLD_DAYS, "allowed_regions": [],
+           "jobs": [], "terms": []}
     if not COND.exists():
         return out
     text = COND.read_text(encoding="utf-8")
@@ -141,7 +143,14 @@ def read_conditions():
                     out["queries"].append({"query": q.strip(), "direction": c[1] if len(c) > 1 else ""})
         elif section.startswith("조건"):
             k, v = c[0], c[1]
-            if "제외" in k:
+            words = [x.strip() for x in re.split(r"[,/·]", v) if x.strip() and "없음" not in x]
+            if k == "직무명":
+                out["jobs"] = words
+            elif k in ("용어", "관심 용어"):
+                out["terms"] = words
+            elif "제외 직무" in k:                      # "제외" 보다 먼저 봐야 기본 낱말 목록을 바꿀 수 있다
+                out["role_exclude"] = words or out["role_exclude"]
+            elif "제외" in k:
                 parts = [x.strip() for x in re.split(r"[,/]", v) if x.strip() and "없음" not in x]
                 out["exclude_keywords"] += parts
                 out["exclude_companies"] += parts
@@ -156,9 +165,6 @@ def read_conditions():
             elif k == "지역":
                 out["regions"] = v
                 out["allowed_regions"] = [w for w in REGION_WORDS if w in v]
-            elif "제외 직무" in k:
-                words = [x.strip() for x in re.split(r"[,/·]", v) if x.strip() and "없음" not in x]
-                out["role_exclude"] = words or out["role_exclude"]
             elif "점수 기준" in k:
                 m = re.search(r"\d+", v)
                 out["score_min"] = int(m.group()) if m else SCORE_MIN
@@ -167,7 +173,33 @@ def read_conditions():
                 out["fold_days"] = int(m.group()) if m else FOLD_DAYS
             elif k == "유형":
                 out["types"] = v
+    if out["jobs"] or out["terms"]:
+        # 직무명·용어를 적었으면 그것이 검색어다. 키워드 표는 '연결 직무' 이름표로만 쓴다
+        out["keyword_queries"] = out["queries"]
+        out["queries"] = [{"query": w, "direction": linked_direction(w, out["keyword_queries"])} for w in out["jobs"] + out["terms"]]
     return out
+
+
+def linked_direction(word, queries):
+    """직무명·용어에 대응하는 키워드 표의 연결 직무(없으면 빈칸)"""
+    return next((q["direction"] for q in queries if T.canon(q["query"]) == T.canon(word)), "")
+
+
+def matched(title, cond):
+    """(맞은 직무명, 맞은 용어)"""
+    return ([j for j in cond.get("jobs", []) if T.job_matches(title, j)],
+            [t for t in cond.get("terms", []) if T.contains(title, t)])
+
+
+def match_note(title, cond):
+    jobs, terms = matched(title, cond)
+    return " · ".join(([f"직무명 {', '.join(jobs)}"] if jobs else []) + ([f"용어 {', '.join(terms)}"] if terms else []))
+
+
+def match_level(title, cond):
+    """직무명·용어 둘 다 맞으면 2, 하나면 1, 없으면 0"""
+    jobs, terms = matched(title, cond)
+    return bool(jobs) + bool(terms)
 
 
 def career_required(title, career=""):
@@ -207,12 +239,15 @@ def region_ok(region, allowed):
 
 
 def screen(title, direction, region, cond):
-    """후보함에 올리지 않을 이유(없으면 None). ①직무 무관 낱말 ②방향 약함+관련 낱말 없음 ③지역 밖"""
+    """후보함에 올리지 않을 이유(없으면 None). ①직무 무관 낱말 ②직무명·용어 어느 것도 안 맞음(안 적었으면: 방향 약함+관련 낱말 없음) ③지역 밖"""
     low = (title or "").lower()
     for w in cond.get("role_exclude", ROLE_EXCLUDE):
         if w and w.lower() in low:
             return f"직무 무관 낱말({w})"
-    if not str(direction).startswith("일치") and not RELATED.search(title or ""):
+    if cond.get("jobs") or cond.get("terms"):
+        if not match_level(title or "", cond):             # 하나만 맞아도 가져온다
+            return "직무명·용어에 맞는 말 없음"
+    elif not str(direction).startswith("일치") and not RELATED.search(title or ""):
         return "방향 약함(관련 낱말 없음)"
     if not region_ok(region, cond.get("allowed_regions", [])):
         return f"지역 밖({region})"
@@ -267,11 +302,15 @@ def d_label(d, today):
     return f"D-{n}" if n > 0 else ("D-day" if n == 0 else f"D+{-n}")
 
 
-def direction_of(title, queries):
+def direction_of(title, queries, cond=None):
+    if cond and match_level(title, cond):
+        hits = sum(matched(title, cond), [])
+        linked = next((d for d in (linked_direction(w, cond.get("keyword_queries", [])) for w in hits) if d), "")
+        return f"일치({linked})" if linked else "일치"
     low = title.lower()
     for q in queries:
         words = [w for w in re.split(r"\s+", q["query"].lower()) if w]
-        if words and all(w in low for w in words) or q["query"].lower() in low:
+        if words and all(T.contains(title, w) for w in words) or q["query"].lower() in low or T.contains(title, q["query"]):
             return f"일치({q['direction']})" if q["direction"] else "일치"
     # 낱말 일부만 겹치면 약함 판정 대신 '약함'
     return "약함"
@@ -315,6 +354,7 @@ def cmd_ingest(a):
     today = J.parse_date(a.today) if a.today else J.today_kst()
     items = interleave(json.loads(Path(a.file).read_text(encoding="utf-8")))
     cond = read_conditions()
+    items.sort(key=lambda it: -match_level(it.get("title", ""), cond))      # 둘 다 맞는 공고가 상한(N) 안에 먼저 든다(같은 수준은 순서 유지)
     ids, raw_text = known_ids()
     main, past = load()
     seen = set(ids)
@@ -348,24 +388,25 @@ def cmd_ingest(a):
         if MASTER_REQ.search(title) and not MASTER_OK.search(title):
             drop(it, "석사 이상 필수(제목)", "학력 제외")
             continue
-        if any(k and (k in title or k in comp) for k in cond["exclude_keywords"]) or comp in cond["exclude_companies"]:
+        if any(k and (k in title or k in comp or T.contains(title, k)) for k in cond["exclude_keywords"]) or comp in cond["exclude_companies"]:
             drop(it, "제외 키워드·회사", "제외 조건")
             continue
-        why = screen(title, direction_of(title, cond["queries"]), it.get("region", ""), cond)
+        direction = direction_of(title, cond["queries"], cond)
+        why = screen(title, direction, it.get("region", ""), cond)
         if why:
             drop(it, why, "볼 필요 낮음")
             continue
         if len(added) >= cond["N"]:
             stats["상한 초과"] += 1
             continue
-        why = []
+        why = [match_note(title, cond)] if match_level(title, cond) else []
         if dl is None:
             why.append("마감 여부 미확인")
         if it.get("source"):
             why.append(f"소스 {it['source']}")
         if it.get("career"):
             why.append(f"경력 칸 {it['career']}")
-        d = {"상태": "새로", "회사": comp, "공고": title, "방향": direction_of(title, cond["queries"]), "지역": it.get("region", "") or "미기재",
+        d = {"상태": "새로", "회사": comp, "공고": title, "방향": direction, "지역": it.get("region", "") or "미기재",
              "서류마감(D-n)": (f"{dl.isoformat()} ({d_label(dl, today)})" if dl else "마감일 미정"), "선별 근거": " · ".join(why) or "제목·태그 기준",
              "점수": "", "링크": it.get("url", ""), "공고 ID": cid or "—", "발견일": today.isoformat()}
         for ex in main + past + added:
@@ -473,7 +514,8 @@ def cmd_set_score(a):
 def cmd_top(a):
     """미리보기 점수를 낼 후보 K건: 상태 새로·본문확보 · 점수 없음. 방향 `일치`를 먼저, 모자라면 `약함`으로 채운다
     (약함도 사이트 검색에 걸린 공고다 — 제목에 검색어가 그대로 없을 뿐). 각 묶음 안에서는 마감 임박순, 마감 미정은 최근 발견순."""
-    k = a.k if a.k is not None else read_conditions()["K"]
+    cond = read_conditions()
+    k = a.k if a.k is not None else cond["K"]
     main, _ = load()
     pool = [d for d in main if d["상태"] in ("새로", "본문확보") and not d["점수"].strip()]
 
@@ -484,6 +526,7 @@ def cmd_top(a):
     undated = sorted((d for d in pool if not deadline(d)), key=lambda d: (d["발견일"], d["공고 ID"]), reverse=True)   # 미정은 최근 발견순
     pool = dated + undated
     pool = [d for d in pool if d["방향"].startswith("일치")] + [d for d in pool if not d["방향"].startswith("일치")]
+    pool.sort(key=lambda d: -match_level(d["공고"], cond))          # 직무명·용어 둘 다 맞는 것 먼저(안 적었으면 순서 그대로)
     print(json.dumps([{"id": d["공고 ID"], "company": d["회사"], "title": d["공고"], "url": d["링크"], "deadline": d["서류마감(D-n)"],
                        "region": d["지역"]} for d in pool[:k]], ensure_ascii=False, indent=1))
     return 0
