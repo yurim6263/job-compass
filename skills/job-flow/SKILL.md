@@ -9,7 +9,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python -I -X utf8 .claude/ski
 볼트 루트에서 실행한다. 날짜·D-day·정렬·통계·파일 존재 판정은 **스크립트**가 하고, 모델은 결과를 보여 주고 사용자의 말을 상태 값으로 옮긴다. 이하 `$S` = `.claude/skills/_공용/scripts`.
 
 ## 하는 것 / 하지 않는 것
-- 쓰는 파일: **현황표**(진행상태·상태일·최종 단계·메모만, `status_table.py`로) · `Areas/취업/오늘 현황.md`와 `_widget/오늘 현황.json`·`보기/` 4쪽(덮어써도 되는 사본, `dashboard.py today --write`. 후보함 상태를 바꾼 뒤에도 돌린다) · 후보함 상태(지원예정/건너뜀만). 그 밖은 읽기만. `wiki/`·`raw/`·`output/`·`Notes/`는 고치지 않는다.
+- 쓰는 파일: **현황표**(진행상태·상태일·최종 단계·메모만, `status_table.py`로) · `Areas/취업/오늘 현황.md`와 `_widget/오늘 현황.json`·`보기/` 4쪽(덮어써도 되는 사본, `dashboard.py today --write`. 후보함 상태를 바꾼 뒤에도 돌린다) · 후보함 상태(수락·거절·지원예정). 그 밖은 읽기만. `wiki/`·`raw/`·`output/`·`Notes/`는 고치지 않는다.
 - **일을 직접 하지 않는다.** 단계를 판정해 다음 스킬을 **제안**만 한다(최대 3개, 이유 한 줄). 고르면 그 스킬로 넘어간다. 자동 실행 없음.
 - Notion(`설정.md`의 `notion`이 `on`일 때)은 현황표가 바뀐 직후 지원 현황 표에 **묻지 않고** 반영한다(아래 "Notion"). 지원서 제출·메일 발송은 하지 않는다. 개인정보(연락처·학번)는 다루지 않고, 메모에는 제3자 연락처·이메일을 받지 않는다(이름·역할까지만).
 - 모든 날짜는 KST. 현황표 형식이 깨져 있으면 읽은 만큼만 보여 주고 **고치지 않는다**(`status_table.py check` 결과를 알려 준다).
@@ -67,7 +67,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python -I -X utf8 .claude/ski
 ## 후보 → 현황표
 - 후보함(`Areas/취업/공고 후보함.md`)에서 사용자가 고른 건은 **`/job-posting`을 호출**한다(미리보기 점수는 임시 폴더에만 있으므로 정식 저장은 `/job-posting`이 본문을 다시 받아서 한다).
 - `/job-posting`이 현황표에 `Not started` 행을 추가하면 후보함의 그 줄 상태를 `지원예정`으로 바꾼다: `python -I -X utf8 $S/candidates.py set-state --id <공고 ID> --state 지원예정`(스크립트가 없는 볼트에서는 후보함 상태 칸만 Edit).
-- "건너뛸래"라고 하면 후보함 상태만 `건너뜀`으로(삭제 없음).
+- **수락·거절** — "이거 괜찮아/수락"은 `python -I -X utf8 $S/candidates.py accept --id <공고 ID(없으면 링크)>`(후보함에 `관심`으로 남음), "건너뛸래/거절"은 `reject --id …`(후보함에서 지우고 `_수집기록.md`에 `거절` 한 줄 — 다시 수집되지 않는다). "방금 거 되돌려"는 `undo`(직전 한 번). 번호로 말하면 `candidates.py list`로 확인한 뒤 한 건씩. 이어서 `dashboard.py today --write`. 위젯의 수락·거절 버튼과 같은 명령이다.
 
 ## 후보함 정리
 후보함에는 **볼 만한 공고만** 둔다(2026-11-02 사용자 결정). 걸러낸 공고는 지우지 않고 `Areas/취업/_수집기록.md`에 이유와 함께 남는다.

@@ -230,8 +230,10 @@ def view_pages(b, now):
             "progress": "상태 바꾸기는 `/job-flow` 에 말하기(\"서류합 됐어\").",
             "due": f"지원 전인데 마감이 {SOON_DAYS}일 안이거나 지난 건.",
             "wait": "지원을 낸 뒤 결과를 기다리는 건. 결과가 오면 `/job-flow` 에 말하기."}
+    liked = b.get("liked", [])
+    extra = {"new": [f"## 관심 공고 {len(liked)}건", "", md_table(parts["new"][1], [cand_row(c) for c in liked])]}    # 수락한 것은 맨 위
     return {k: "\n".join([f"> 자동으로 만드는 보기 전용 쪽({now.strftime('%m/%d %H:%M')} 기준). 여기서 고치면 다음에 덮어써집니다.",
-                           "", nav, "", f"## {VIEWS[k]} {n}건", "", md_table(cols, rows), foot[k], ""])
+                           "", nav, "", *extra.get(k, []), f"## {VIEWS[k]} {n}건", "", md_table(cols, rows), foot[k], ""])
             for k, (n, cols, rows) in parts.items()}
 
 
@@ -371,7 +373,9 @@ def build(today):
     scan_warn = []
     if log.exists():
         scan_warn = compact_scan_warn([ln.strip("-• ").strip() for ln in log.read_text(encoding="utf-8").splitlines() if "연속 실패" in ln])
-    cands = [c for c in read_candidates(today) if c.get("상태", "") in ("새로", "본문확보", "점수")]
+    every = read_candidates(today)
+    cands = [c for c in every if c.get("상태", "") in ("새로", "본문확보", "점수")]
+    liked = [c for c in every if c.get("상태", "") == "관심"]          # 수락한 공고
     # 직무명·용어 둘 다 맞은 후보(선별 근거에 둘 다 있음)를 위로, 그 안에서 점수순
     cands.sort(key=lambda c: (-("직무명 " in c.get("선별 근거", "") and "용어 " in c.get("선별 근거", "")),
                               -(score_of(c.get("점수", "")) or -1)))
@@ -397,7 +401,7 @@ def build(today):
     inprog.sort(key=lambda i: (i["deadline"] is None, i["deadline"] or today, i["row"]["기업명"]))
     return {"today": today, "empty": not rows, "rows": rows, "overdue": overdue, "wait_result": wait_result, "urgent": urgent,
             "expired_auto": expired_auto, "expired_ask": expired_ask, "expired_done": expired_done,
-            "stale": stale, "cands": cands, "cand_total": len(cands), "inprog": inprog, "closed": closed, "actions": actions[:3],
+            "stale": stale, "liked": liked, "cands": cands, "cand_total": len(cands), "inprog": inprog, "closed": closed, "actions": actions[:3],
             "warnings": warnings, "scan_warn": scan_warn, "bad_date": bad_date, "dups": dups}
 
 
@@ -499,7 +503,7 @@ def filtered_today(today):
     if not p.exists():
         return 0
     return sum(1 for ln in p.read_text(encoding="utf-8").splitlines()
-               if ln.startswith("| " + today.isoformat() + " |"))
+               if ln.startswith("| " + today.isoformat() + " |") and J.split_row(ln)[-1] != "거절")     # 직접 거절한 것은 빼고
 
 
 def notion_pending():

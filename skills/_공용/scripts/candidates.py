@@ -55,13 +55,15 @@ SCORE_MIN, FOLD_DAYS = 60, 14
 REGION_WORDS = ["서울", "경기", "인천", "대구", "부산", "울산", "포항", "대전", "광주", "세종", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"]
 RAW_POSTINGS = Path("Projects/SecondBrain/raw/채용공고")
 COLS = ["상태", "회사", "공고", "방향", "지역", "서류마감(D-n)", "선별 근거", "점수", "링크", "공고 ID", "발견일"]
-STATES = ["새로", "본문확보", "점수", "지원예정", "건너뜀", "마감", "오래됨"]
+STATES = ["새로", "본문확보", "점수", "관심", "지원예정", "건너뜀", "마감", "오래됨"]
+UNDECIDED = ("새로", "본문확보", "점수")          # 아직 수락·거절하지 않은 후보
+REJECTED = "거절"                                  # 수집 기록의 걸러낸 이유
 H_MAIN, H_PAST = "## 후보", "## 후보함_지난"
 
 HEAD = """# 공고 후보함
 
-> `/job-scan`이 채우고 `/job-flow`가 `지원예정`·`건너뜀`만 바꾼다. 아직 고르지 않은 공고의 목록이며 현황표와 분리돼 있다.
-> 상태: `새로` → `본문확보` → `점수` → `지원예정`(사용자가 말했을 때) / `건너뜀`(사용자가 뺀 것) / `마감`(정리). 마감이 지난 후보는 일주일 뒤 `후보함_지난`으로 접는다(삭제 없음).
+> `/job-scan`이 채우고, 수락·거절은 위젯 버튼이나 `/job-flow`로 한다. 아직 고르지 않은 공고의 목록이며 현황표와 분리돼 있다.
+> 상태: `새로` → `본문확보` → `점수` → `관심`(수락) → `지원예정`(지원하기로 저장) / `마감`(정리). 거절한 공고는 여기서 지우고 `_수집기록.md`에 한 줄만 남긴다. 마감이 지난 후보는 일주일 뒤 `후보함_지난`으로 접는다(삭제 없음).
 
 """
 TBL = "| " + " | ".join(COLS) + " |\n|" + "---|" * len(COLS) + "\n"
@@ -358,6 +360,7 @@ def cmd_ingest(a):
     ids, raw_text = known_ids()
     main, past = load()
     seen = set(ids)
+    rejected_links = {r.get("링크", "").strip() for r in load_ledger() if r.get("걸러낸 이유", "").startswith(REJECTED)} - {""}
     added, stats = [], {"중복": 0, "마감 지남": 0, "경력 제외": 0, "학력 제외": 0, "제외 조건": 0, "볼 필요 낮음": 0, "상한 초과": 0}
     ledger = []
 
@@ -370,7 +373,7 @@ def cmd_ingest(a):
     for it in items:
         cid = (it.get("id") or "").strip()
         title, comp = it.get("title", ""), it.get("company", "")
-        if (cid and (cid in seen or id_in_raw(cid, raw_text))):
+        if (cid and (cid in seen or id_in_raw(cid, raw_text))) or it.get("url", "").strip() in rejected_links:
             stats["중복"] += 1
             continue
         dl = None
@@ -444,14 +447,14 @@ def cmd_expire(a):
     keep = []
     for d in main:
         m = re.match(r"^(\d{4}-\d{2}-\d{2})", d["서류마감(D-n)"])
-        if m and d["상태"] in ("새로", "본문확보", "점수"):
+        if m and d["상태"] in UNDECIDED + ("관심",):
             dl = J.parse_date(m.group(1))
             if dl < today:
                 d["상태"] = "마감"
                 marked += 1
             else:
                 d["서류마감(D-n)"] = f"{dl.isoformat()} ({d_label(dl, today)})"
-        if d["상태"] in ("새로", "본문확보", "점수") and stale(d, today, fold_days):
+        if d["상태"] in UNDECIDED and stale(d, today, fold_days):          # 수락한 '관심'은 오래돼도 접지 않는다
             d["상태"] = "오래됨"
             past.append(d)
             moved += 1
@@ -482,14 +485,73 @@ def cmd_set_state(a):
     return 0
 
 
+# ---------- 수락 · 거절 · 되돌리기 (위젯 버튼과 /job-flow 가 함께 쓴다) ----------
+LAST = AREA / "_scan-cache" / "마지막-결정.json"
+
+
+def row_key(d):
+    """공고 ID, 없으면 링크"""
+    cid = d.get("공고 ID", "").strip()
+    return cid if cid and cid != "—" else d.get("링크", "").strip()
+
+
+def decide(action, key):
+    main, past = load()
+    hit = next((d for d in main if key and row_key(d) == key), None)
+    if hit is None:
+        print("후보함에 그 공고가 없다")
+        return 1
+    before = dict(hit)
+    today = J.today_kst()
+    if action == "accept":
+        hit["상태"] = "관심"
+        save(main, past)
+    else:
+        save([d for d in main if d is not hit], past)
+        ledger_add([to_ledger_row(hit, REJECTED, today)])
+    LAST.parent.mkdir(parents=True, exist_ok=True)
+    LAST.write_text(json.dumps({"action": action, "row": before}, ensure_ascii=False), encoding="utf-8")
+    print(f"{before['회사']} · {before['공고']} → {'수락(관심)' if action == 'accept' else '거절(후보함에서 지움)'}")
+    return 0
+
+
+def cmd_accept(a):
+    return decide("accept", a.id.strip())
+
+
+def cmd_reject(a):
+    return decide("reject", a.id.strip())
+
+
+def cmd_undo(a):
+    if not LAST.exists():
+        print("되돌릴 결정이 없다")
+        return 1
+    last = json.loads(LAST.read_text(encoding="utf-8"))
+    row, key = last["row"], row_key(last["row"])
+    main, past = load()
+    main = [d for d in main if row_key(d) != key]
+    if last["action"] == "reject":
+        rows = load_ledger()
+        gone = next((r for r in rows if r.get("걸러낸 이유") == REJECTED and r.get("공고 ID") == row.get("공고 ID")
+                     and r.get("링크") == row.get("링크")), None)
+        if gone is not None:
+            save_ledger([r for r in rows if r is not gone])
+    save([row] + main, past)
+    LAST.unlink()
+    print(f"{row['회사']} · {row['공고']} → 되돌렸다({row['상태']})")
+    return 0
+
+
 def cmd_set_score(a):
     main, past = load()
     hit = [d for d in main if d["공고 ID"] == a.id]
     if not hit:
         print("그 공고 ID 후보가 없다")
         return 1
+    liked = hit[0]["상태"] == "관심"
     hit[0]["점수"] = a.score
-    hit[0]["상태"] = a.state or "점수"
+    hit[0]["상태"] = "관심" if liked else (a.state or "점수")
     why = score_reject(a.score, read_conditions())
     if a.career and career_required("", a.career):
         why = f"경력 필수(공고 요약 칸: {a.career})"
@@ -500,7 +562,7 @@ def cmd_set_score(a):
             hit[0]["선별 근거"] = hit[0]["선별 근거"].replace("마감 여부 미확인", "마감 본문 확인").strip(" ·")
         except ValueError:
             print(f"마감일 형식이 아님(무시): {a.deadline}")
-    if why:
+    if why and not liked:                 # 사용자가 수락한 공고는 점수가 낮아도 빼지 않는다
         ledger_add([to_ledger_row(hit[0], why, J.today_kst())])
         main = [d for d in main if d is not hit[0]]
         save(main, past)
@@ -707,6 +769,9 @@ def main():
     p = sub.add_parser("ingest"); p.add_argument("file"); p.add_argument("--dry", action="store_true"); p.add_argument("--today")
     p = sub.add_parser("expire"); p.add_argument("--today")
     p = sub.add_parser("set-state"); p.add_argument("--id", required=True); p.add_argument("--state", required=True)
+    p = sub.add_parser("accept"); p.add_argument("--id", required=True, help="공고 ID(없으면 링크)")
+    p = sub.add_parser("reject"); p.add_argument("--id", required=True, help="공고 ID(없으면 링크)")
+    sub.add_parser("undo")
     p = sub.add_parser("set-score"); p.add_argument("--id", required=True); p.add_argument("--score", required=True); p.add_argument("--state"); p.add_argument("--deadline"); p.add_argument("--career")
     p = sub.add_parser("list"); p.add_argument("--json", action="store_true"); p.add_argument("--state")
     p = sub.add_parser("top"); p.add_argument("--k", type=int)
@@ -716,7 +781,7 @@ def main():
     p = sub.add_parser("from-table"); p.add_argument("--id"); p.add_argument("--company"); p.add_argument("--job"); p.add_argument("--apply", action="store_true")
     a = ap.parse_args()
     return {"conditions": cmd_conditions, "ingest": cmd_ingest, "expire": cmd_expire, "set-state": cmd_set_state,
-            "set-score": cmd_set_score, "list": cmd_list, "top": cmd_top,
+            "set-score": cmd_set_score, "list": cmd_list, "accept": cmd_accept, "reject": cmd_reject, "undo": cmd_undo, "top": cmd_top,
             "tidy": cmd_tidy, "filtered": cmd_filtered, "restore": cmd_restore, "from-table": cmd_from_table}[a.cmd](a)
 
 
