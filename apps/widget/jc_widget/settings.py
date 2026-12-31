@@ -17,6 +17,20 @@ def heartbeat_path():
     return Path(base) / "job-compass-widget" / "heartbeat"
 
 
+def force_scan_path():
+    """"지금 수집"을 직접 눌렀다는 표시. run_scan.ps1 이 보면 '하루 1회' 확인을 건너뛴다(5분 안에 남긴 것만)."""
+    return heartbeat_path().with_name("force-scan")
+
+
+def request_force_scan():
+    p = force_scan_path()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("1", encoding="utf-8")
+    except OSError:
+        pass
+
+
 def touch_heartbeat():
     p = heartbeat_path()
     try:
