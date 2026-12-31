@@ -33,7 +33,7 @@ class ScanFilterTest(VaultCase):
         self.write(rel, self.read(rel).replace("| 직무명 | (없음) |", "| 직무명 | 데이터분석가 |")
                    .replace("| 용어 | (없음) |", "| 용어 | CBM, 파이썬 |"))
         titles = [("가사", "데이터 분석 신입"), ("나사", "Python 백엔드 신입"), ("다사", "AI 서비스 신입"), ("라사", "CBM 데이터분석가 신입")]
-        self.write_json("items.json", [{"company": n, "title": t, "url": "", "id": f"t:{i}", "deadline": "2026-11-20", "region": "서울"}
+        self.write_json("items.json", [{"company": n, "title": t, "url": f"https://example.com/{i}", "id": f"t:{i}", "deadline": "2026-11-20", "region": "서울"}
                                        for i, (n, t) in enumerate(titles)])
         r = self.run_script("candidates.py", "conditions")
         self.assertEqual([q["query"] for q in json.loads(r.out)["queries"]], ["데이터분석가", "CBM", "파이썬"])

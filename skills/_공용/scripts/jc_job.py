@@ -79,6 +79,19 @@ def split_row(line):
     return cells
 
 
+def web_url(url, pid=""):
+    """공고 원문 주소. 적힌 주소가 http(s)면 그대로, 아니면 공고 ID(`jobkorea:123` 등)로 만든다. 만들 수 없으면 빈 글자."""
+    u = str(url or "").strip().strip("<>")
+    if u.startswith(("http://", "https://")):
+        return u
+    site, _, n = str(pid or "").strip().partition(":")
+    if not n:
+        return ""
+    return {"jobkorea": f"https://www.jobkorea.co.kr/Recruit/GI_Read/{n}",
+            "saramin": f"https://www.saramin.co.kr/zf_user/jobs/relay/view?rec_idx={n}",
+            "wanted": f"https://www.wanted.co.kr/wd/{n}", "url": f"https://{n}"}.get(site, "")
+
+
 def cell(v):
     return re.sub(r"(?<!\\)\|", r"\\|", str(v).replace("\n", " ")).strip()    # 이미 \| 인 것은 다시 이스케이프하지 않는다
 
