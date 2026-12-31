@@ -1,6 +1,6 @@
 """위젯 화면(PySide6): 작업 표시줄 알림 영역 아이콘 + 화면 끝 유리 탭 + 현황 유리 패널(panel.py). docs/widget-plan.md §7.
 
-읽기만 한다: 볼트의 `오늘 현황.json`. 쓰는 것은 위젯 설정(%APPDATA%)뿐이다.
+볼트의 `오늘 현황.json`을 읽는다. 볼트를 고치는 것은 새 후보의 수락·거절·되돌리기뿐이고(actions.py), 그 밖에 쓰는 것은 위젯 설정(%APPDATA%)이다.
 """
 import sys
 import time
@@ -10,7 +10,7 @@ from PySide6.QtCore import QFileSystemWatcher, QLockFile, QProcess, Qt, QTimer, 
 from PySide6.QtGui import QAction, QDesktopServices, QPainter
 from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon, QWidget
 
-from . import icons, model, scan, settings
+from . import actions, icons, model, scan, settings
 from .panel import GlassPanel
 
 APP_NAME = "job-compass 알림"
@@ -206,7 +206,8 @@ class WidgetApp:
         self.data, self.problem = None, None
         self.scanning, self.scan_started = False, 0.0
         self.opener = Opener(self)
-        self.win = GlassPanel(self.opener, self.reload, self.start_scan)
+        self.decided = None                                  # (보일 글, 되돌릴 수 있나)
+        self.win = GlassPanel(self.opener, self.reload, self.start_scan, self.decide)
         self.tray = QSystemTrayIcon(icons.tray_icon("none", light_taskbar()))
         menu = QMenu()
         for text, cb in (("현황 열기", self.show_window), ("다시 읽기", self.reload), ("볼트 폴더 바꾸기…", self.choose_vault)):
@@ -330,11 +331,19 @@ class WidgetApp:
         self.floating.set_state(state, mark, (first, second), s["badge"], tip + "\n(끌어서 옮기기 · 우클릭: 메뉴)")
         view = model.panel_view(self.data, s)
         view["scanning"] = self.scanning
+        if self.decided:
+            view["decided"], view["can_undo"] = self.decided
         self.win.set_view(view, self.problem)
         self.watch()
         settings.touch_heartbeat()                                 # 위젯이 켜져 있음 → 자동 수집은 자기 알림을 건너뜀
         if self.data:
             self.notify(s)
+
+    # ---------- 새 후보 수락·거절 ----------
+    def decide(self, action, key):
+        ok, msg = actions.decide(self.cfg.get("vault"), action, key)
+        self.decided = (msg, ok and action != "undo")
+        self.reload()
 
     # ---------- W4: 지금 수집 · 놓친 수집 보충 ----------
     def start_scan(self, ask=True, reason=None):

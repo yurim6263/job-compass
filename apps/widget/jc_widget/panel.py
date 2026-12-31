@@ -1,6 +1,6 @@
 """현황 창 시안 A(2026-12-31 사용자 확정): 탭 옆에 펼쳐지는 테두리 없는 밝은 유리 패널(90%).
 숫자 카드 4개 · 새 후보 · 진행 중 · 결과 대기 · 할 일 · 아래 줄. 직접 그리고, 누를 수 있는 곳은 영역으로 기억한다.
-읽기 전용: 버튼은 문서·공고 열기와 다시 읽기뿐이다. 숫자 카드를 누르면 옵시디언의 해당 보기 쪽이 열린다.
+새 후보의 수락·거절·되돌리기만 볼트를 고치고(actions.py), 나머지 버튼은 열기와 다시 읽기다. 숫자 카드를 누르면 옵시디언의 해당 보기 쪽이 열린다.
 """
 import time
 
@@ -28,11 +28,11 @@ def score_tone(sc):
 
 
 class GlassPanel(QWidget):
-    def __init__(self, opener, on_refresh, on_scan=None):
+    def __init__(self, opener, on_refresh, on_scan=None, on_decide=None):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setMouseTracking(True)
-        self.opener, self.on_refresh, self.on_scan = opener, on_refresh, on_scan
+        self.opener, self.on_refresh, self.on_scan, self.on_decide = opener, on_refresh, on_scan, on_decide
         self.view, self.problem = None, None
         self.hits = []                 # [(QRectF, 종류, 값)]
         self.hidden_at = 0.0
@@ -109,6 +109,23 @@ class GlassPanel(QWidget):
         self._chip(p, right - w, y, t, tone, 11)
         return w
 
+    def _button(self, p, right, y, t, tone, kind, value):
+        """오른쪽 끝을 맞춘 누르는 알약. 폭을 돌려준다"""
+        w = self._chip(None, 0, 0, t, tone, 11) + 12
+        r = QRectF(right - w, y, w, 21)
+        self.hits.append((r, kind, value))
+        if p is not None:
+            c = QColor(TONES[tone])
+            bg = QColor(c)
+            bg.setAlpha(34)
+            p.setPen(QPen(QColor(c.red(), c.green(), c.blue(), 90), 1))
+            p.setBrush(bg)
+            p.drawRoundedRect(r, 10, 10)
+            p.setFont(font(11, True))
+            p.setPen(c.darker(130))
+            p.drawText(r, Qt.AlignCenter, t)
+        return w
+
     def _link(self, p, x, y, w, t, kind, value, align=Qt.AlignLeft):
         f = font(10, True)
         from PySide6.QtGui import QFontMetrics
@@ -176,7 +193,8 @@ class GlassPanel(QWidget):
         cands = v.get("cands", [])
         cand_doc = files.get("view_new") or files.get("candidates")      # 옛 현황이면 원본 후보함
         for c in cands:
-            self._card(p, y, 46)
+            h = 72 if c.get("key") and self.on_decide else 46
+            self._card(p, y, h)
             tone = "grey" if c["score"] is None else score_tone(c["score"])
             box = QRectF(PAD + 8, y + 5, 36, 36)
             if p is not None:
@@ -198,10 +216,18 @@ class GlassPanel(QWidget):
             self._text(p, tx, y + 4, tw, c["company"], 13, INK, True)
             title = f"{c['gate']} · {c['title']}" if c["gate"] else c["title"]     # 경력 필수 등은 잘리지 않게 앞에
             self._text(p, tx, y + 23, tw, title, 11, SUB)
-            y += 50
+            if h > 46:
+                bw = self._button(p, right, y + 45, "거절", "grey", "reject", c["key"])
+                self._button(p, right - bw - 8, y + 45, "수락", "green", "accept", c["key"])
+            y += h + 4
         if not cands:
             self._text(p, PAD, y, inner, "새 후보가 없어요", 11, MUTE)
             y += 24
+        if v.get("decided"):                                   # 방금 누른 결과와 되돌리기
+            self._text(p, PAD, y, inner - 60, v["decided"], 11, SUB)
+            if v.get("can_undo"):
+                self._link(p, PAD, y, inner, "되돌리기", "undo", None, Qt.AlignRight)
+            y += 20
         if v.get("more"):
             self._link(p, PAD, y, inner, f"그 밖에 {v['more']}건 · 후보함에서 보기 →", "doc", cand_doc)
             y += 18
@@ -293,7 +319,7 @@ class GlassPanel(QWidget):
 
     def mouseMoveEvent(self, e):
         kind, val = self._hit(e.position())
-        self.setCursor(Qt.PointingHandCursor if kind in ("link", "doc", "refresh", "scan") else Qt.ArrowCursor)
+        self.setCursor(Qt.PointingHandCursor if kind in ("link", "doc", "refresh", "scan", "accept", "reject", "undo") else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.LeftButton:
@@ -305,6 +331,8 @@ class GlassPanel(QWidget):
             self.opener.open_doc(val)
         elif kind == "refresh":
             self.on_refresh()
+        elif kind in ("accept", "reject", "undo") and self.on_decide:
+            self.on_decide(kind, val)
         elif kind == "scan" and self.on_scan:
             self.hide()
             self.on_scan()

@@ -134,6 +134,12 @@ def _month_day(text):
         return ""
 
 
+def _cand_key(c):
+    """수락·거절할 때 넘기는 값: 공고 ID, 없으면 링크"""
+    cid = str(c.get("id") or "").strip()
+    return cid if cid and cid != "—" else str(c.get("link") or "").strip()
+
+
 def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, max_actions=2):
     """현황 창(시안 A, 2026-12-31 사용자 확정)에 그릴 내용. 화면과 상관없는 정리만 한다(시험 가능)."""
     today = today or datetime.now().date()
@@ -149,7 +155,7 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, m
         sc, gate = _score(c.get("score"))
         dl, tone = _pill(c.get("deadline"), today)
         cands.append({"company": c.get("company", ""), "title": c.get("title") or c.get("direction", ""), "score": sc,
-                      "gate": gate, "deadline": dl, "tone": tone, "link": safe_web_link(c.get("link"))})
+                      "gate": gate, "deadline": dl, "tone": tone, "link": safe_web_link(c.get("link")), "key": _cand_key(c)})
     inprog = d.get("in_progress", []) or []
     prog = []
     for i in inprog[:max_prog]:
