@@ -433,6 +433,7 @@ def to_json(b, now):
         r = i["row"]
         return {"company": r["기업명"], "job": r["직무"], "id": r["공고 ID"], "state": r["진행상태"], "fit": r["적합도"],
                 "deadline": i["deadline"].isoformat() if i["deadline"] else None, "steps": i["steps"], "doc": doc_of(r),
+                "status_date": r["상태일"],
                 **({"wait_days": i["wait_days"], "alert": i["alert"], **({"open_ended": True} if i.get("open_ended") else {})} if "wait_days" in i else {})}
 
     def cand(c):

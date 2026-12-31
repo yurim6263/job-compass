@@ -100,22 +100,11 @@ def tab_view(summary, has_data=True):
     return state, mark, first, second
 
 
-STEP_NAMES = ["공고", "점수", "조사", "자소서", "방어맵", "면접"]
-
-
 def _days(deadline, today):
     try:
         return (datetime.strptime(deadline, "%Y-%m-%d").date() - today).days
     except (TypeError, ValueError):
         return None
-
-
-def _past_days(item, today):
-    """마감이 지난 날수(마감 전이면 0 이하, 마감을 모르면 None)"""
-    if item.get("open_ended") and item.get("wait_days") is not None:
-        return item["wait_days"]    # 상시채용(마감이 없거나 접수 마감이 아직 남음): 제출 후 지난 날수
-    n = _days(item.get("deadline"), today)
-    return None if n is None else -n
 
 
 def _score(score_text):
@@ -130,68 +119,56 @@ def _score(score_text):
     return None, ("미산출" if t.startswith("미산출") else gate)
 
 
-def step_done(v):
-    v = (v or "").strip()
-    return bool(v) and not v.startswith("✗") and v not in ("링크 끊김", "점수없음")
+def _pill(deadline, today):
+    """마감 알약: ('01/07 · D-7', 색). 지났으면 빨강, 7일 안이면 주황"""
+    n = _days(deadline, today)
+    tone = "grey" if n is None or n > 7 else ("red" if n < 0 else "amber")
+    return d_label(deadline, today).replace(" (", " · ").rstrip(")"), tone
 
 
-WAIT_ALERT_DAYS = 14   # dashboard.py 와 같은 값. JSON 에 alert 칸이 있으면 그것을 따른다
+def _month_day(text):
+    """'2026-12-22' → '12/22 지원'. 날짜가 아니면 빈 글자"""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").strftime("%m/%d 지원")
+    except (TypeError, ValueError):
+        return ""
 
 
-def _wait_alert(item, today):
-    """지원 완료 건이 "결과 확인" 알림 대상인가: 마감이 지났고(오늘 제외) 14일 안."""
-    if "alert" in item:
-        return bool(item["alert"])
-    n = _past_days(item, today)
-    return n is not None and 0 < n <= WAIT_ALERT_DAYS
-
-
-def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_actions=2):
-    """현황 창(A안)에 그릴 내용. 화면과 상관없는 정리만 한다(시험 가능)."""
+def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, max_actions=2):
+    """현황 창(시안 A, 2026-12-31 사용자 확정)에 그릴 내용. 화면과 상관없는 정리만 한다(시험 가능)."""
     today = today or datetime.now().date()
     d = data or {}
     s = summary
     urgent_n = s.get("urgent", 0) + s.get("overdue", 0)
-    stats = [("마감 임박", urgent_n, "amber", urgent_n > 0),
-             ("오늘 새 후보", s.get("new_today", 0), "coral", s.get("new_today", 0) > 0),
-             ("진행 중", s.get("in_progress", 0), "blue", False)]
-    alerts = []
-    for i in d.get("overdue", []):
-        alerts.append(("red", f"마감 지남 · {i.get('company', '')} — 아직 지원 전 [{i.get('state', '')}]"))
-    for i in sorted(d.get("urgent", []), key=lambda x: x.get("deadline") or "9999")[:1]:
-        n = _days(i.get("deadline"), today)
-        dl = ("D-day" if n == 0 else f"D-{n}") if n is not None and n >= 0 else "마감 임박"
-        alerts.append(("amber", f"{i.get('company', '')} 서류마감 {dl} — {i.get('state', '')}"))
-    # 지원 완료 건(2026-11-30 사용자 결정): 진행 중에서 빼고, 마감 뒤 14일 동안만 한 줄로 합쳐 알린다. 그 뒤는 아래 "결과 대기" 줄에만 남는다.
     wait = d.get("wait_result", []) or []
-    hot = [i for i in wait if _wait_alert(i, today)]
-    if hot:
-        names = ", ".join(f"{i.get('company', '')}(D+{_past_days(i, today)})" for i in hot)
-        alerts.append(("blue", f"결과 확인 {len(hot)}건 · {names}"))
+    stats = [(label, n, tone, n > 0 and tone != "grey") for label, n, tone in (
+        ("새 후보", s.get("new_total", 0), "coral"), ("진행 중", s.get("in_progress", 0), "blue"),
+        ("마감 임박", urgent_n, "amber"), ("결과 대기", len(wait), "grey"))]
     cands = []
     for c in d.get("new_candidates", [])[:max_cands]:
         sc, gate = _score(c.get("score"))
+        dl, tone = _pill(c.get("deadline"), today)
         cands.append({"company": c.get("company", ""), "title": c.get("title") or c.get("direction", ""), "score": sc,
-                      "gate": gate, "deadline": d_label(c.get("deadline"), today), "link": safe_web_link(c.get("link"))})
+                      "gate": gate, "deadline": dl, "tone": tone, "link": safe_web_link(c.get("link"))})
+    inprog = d.get("in_progress", []) or []
     prog = []
-    for i in d.get("in_progress", [])[:max_prog]:
-        n = _days(i.get("deadline"), today)
-        tone = "red" if n is not None and n < 0 else ("amber" if n is not None and n <= 7 else "grey")
-        st = i.get("steps") or {}
-        prog.append({"company": i.get("company", ""), "state": i.get("state", ""), "deadline": d_label(i.get("deadline"), today),
-                     "tone": tone, "steps": [step_done(st.get(k)) for k in STEP_NAMES],
-                     "steps_tip": " · ".join(f"{k} {st.get(k, '—')}" for k in STEP_NAMES), "doc": i.get("doc")})
-    wait_line = ""
-    if wait:
-        wait_line = f"결과 대기 {len(wait)}건 · " + ", ".join(i.get("company", "") for i in wait)
+    for i in inprog[:max_prog]:
+        dl, tone = _pill(i.get("deadline"), today)
+        state = i.get("state", "")
+        prog.append({"company": i.get("company", ""), "state": "지원 전" if state == "Not started" else state,
+                     "deadline": dl, "tone": tone, "doc": i.get("doc")})
+    recent = sorted(wait, key=lambda i: str(i.get("status_date") or ""), reverse=True)    # 최근에 낸 것부터
+    waits = [{"company": i.get("company", ""), "job": i.get("job", ""), "applied": _month_day(i.get("status_date"))}
+             for i in recent[:max_wait]]
     actions = [f"{a.get('company', '')} — {str(a.get('do', '')).replace('`', '')}" for a in d.get("next_actions", [])[:max_actions]]
     scan = s.get("last_scan", "기록 없음")
     foot = f"수집 {scan}" + (f" · 노션 {'켜짐' if s.get('notion') == 'on' else '꺼짐'}")
     if s.get("notion_pending"):
         foot += f" · 밀린 반영 {s['notion_pending']}"
     files = d.get("files") or {}
-    return {"stats": stats, "alerts": alerts[:3], "cands": cands, "more": max(0, s.get("new_total", 0) - len(cands)),
-            "prog": prog, "prog_more": max(0, len(d.get("in_progress", [])) - len(prog)), "wait": wait_line, "actions": actions,
+    return {"stats": stats, "cands": cands, "more": max(0, s.get("new_total", 0) - len(cands)),
+            "prog": prog, "prog_more": max(0, len(inprog) - len(prog)),
+            "waits": waits, "wait_more": max(0, len(wait) - len(waits)), "actions": actions,
             "foot": foot, "files": {k: files.get(k) for k in ("candidates", "today", "ledger")},
             "filtered": s.get("filtered_today", 0),
             "notes": s.get("notes", []), "generated": s.get("generated", "?")}
