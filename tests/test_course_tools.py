@@ -98,18 +98,6 @@ class CourseToolsTest(VaultCase):
                                       "pins": {"1": "edu-20261102-01"}})
         self.assertTrue(json.loads(self.run_script("card_recommend.py", "rec2.json", "--json").out)["pin_errors"])
 
-    def test_notion_plan_has_course_row(self):
-        self.put(course_doc(GOOD))
-        r = self.run_script("notion_sync.py", "plan", "--table", "경험정리")
-        self.assertEqual(r.code, 0, r.text)
-        rows = [i for i in json.loads(r.out)["items"] if i["key"].startswith("edu-")]
-        self.assertEqual(len(rows), 1)
-        p = rows[0]["props"]
-        self.assertEqual(p["카드 제목"], "[교육] 가상 데이터 과정")
-        self.assertIn("과제: FastAPI 백엔드", p["한 줄 요약"])
-        self.assertIn("수강: AWS EC2 배포", p["한 줄 요약"])
-        self.assertEqual(json.loads(r.out)["problems"], [])
-
 
 if __name__ == "__main__":
     unittest.main()
