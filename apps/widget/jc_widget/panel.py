@@ -1,6 +1,6 @@
 """현황 창 시안 A(2026-12-31 사용자 확정): 탭 옆에 펼쳐지는 테두리 없는 밝은 유리 패널(90%).
 숫자 카드 4개 · 새 후보 · 진행 중 · 결과 대기 · 할 일 · 아래 줄. 직접 그리고, 누를 수 있는 곳은 영역으로 기억한다.
-읽기 전용: 버튼은 문서·공고 열기와 다시 읽기뿐이다.
+읽기 전용: 버튼은 문서·공고 열기와 다시 읽기뿐이다. 숫자 카드를 누르면 옵시디언의 해당 보기 쪽이 열린다.
 """
 import time
 
@@ -151,8 +151,12 @@ class GlassPanel(QWidget):
             y += 4
         # 숫자 카드 4개
         cw = (inner - 24) / 4
+        files = v.get("files", {})
+        views = [files.get(k) for k in ("view_new", "view_progress", "view_due", "view_wait")]     # 카드 순서와 같다
         for i, (label, n, tone, hot) in enumerate(v.get("stats", [])):
             r = QRectF(PAD + i * (cw + 8), y, cw, 56)
+            if views[i]:
+                self.hits.append((r, "doc", views[i]))
             if p is not None:
                 bg = QColor(TONES[tone])
                 bg.setAlpha(36)
@@ -170,6 +174,7 @@ class GlassPanel(QWidget):
             self._text(p, PAD, y, inner, "점수 높은 순", 11, MUTE, False, Qt.AlignRight)
         y += 26
         cands = v.get("cands", [])
+        cand_doc = files.get("view_new") or files.get("candidates")      # 옛 현황이면 원본 후보함
         for c in cands:
             self._card(p, y, 46)
             tone = "grey" if c["score"] is None else score_tone(c["score"])
@@ -198,7 +203,7 @@ class GlassPanel(QWidget):
             self._text(p, PAD, y, inner, "새 후보가 없어요", 11, MUTE)
             y += 24
         if v.get("more"):
-            self._link(p, PAD, y, inner, f"그 밖에 {v['more']}건 · 후보함에서 보기 →", "doc", v["files"].get("candidates"))
+            self._link(p, PAD, y, inner, f"그 밖에 {v['more']}건 · 후보함에서 보기 →", "doc", cand_doc)
             y += 18
         # 진행 중
         y = self._section(p, y + 6, "진행 중")
@@ -247,11 +252,10 @@ class GlassPanel(QWidget):
         # 아래 줄
         y += 10
         self._text(p, PAD, y, 280, v.get("foot", ""), 11, MUTE)
-        files = v.get("files", {})
         if files.get("today"):
             self._link(p, PAD, y, inner, "오늘 현황", "doc", files["today"], Qt.AlignRight)
-        if files.get("candidates"):
-            self._link(p, PAD, y, inner - 66, "후보함", "doc", files["candidates"], Qt.AlignRight)
+        if cand_doc:
+            self._link(p, PAD, y, inner - 66, "후보함", "doc", cand_doc, Qt.AlignRight)
         return y + 32
 
     def paintEvent(self, _e):

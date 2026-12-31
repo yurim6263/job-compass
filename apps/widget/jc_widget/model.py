@@ -169,7 +169,7 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, m
     return {"stats": stats, "cands": cands, "more": max(0, s.get("new_total", 0) - len(cands)),
             "prog": prog, "prog_more": max(0, len(inprog) - len(prog)),
             "waits": waits, "wait_more": max(0, len(wait) - len(waits)), "actions": actions,
-            "foot": foot, "files": {k: files.get(k) for k in ("candidates", "today", "ledger")},
+            "foot": foot, "files": {k: files.get(k) for k in ("candidates", "today", "ledger", "view_new", "view_progress", "view_due", "view_wait")},
             "filtered": s.get("filtered_today", 0),
             "notes": s.get("notes", []), "generated": s.get("generated", "?")}
 

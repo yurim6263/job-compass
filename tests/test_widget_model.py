@@ -199,7 +199,9 @@ class DashboardWidgetFieldsTest(VaultCase):
         j = json.loads(self.read("Areas/취업/_widget/오늘 현황.json"))
         self.assertEqual(j["schema"], 1)
         self.assertEqual(j["files"], {"candidates": "Areas/취업/공고 후보함.md", "today": "Areas/취업/오늘 현황.md",
-                                      "ledger": "Areas/취업/_수집기록.md"})
+                                      "ledger": "Areas/취업/_수집기록.md", "view_new": "Areas/취업/보기/새 후보.md",
+                                      "view_progress": "Areas/취업/보기/진행 중.md", "view_due": "Areas/취업/보기/마감 임박.md",
+                                      "view_wait": "Areas/취업/보기/결과 대기.md"})
         self.assertIn("filtered_today", j["counts"])
         self.assertIn("doc", j["in_progress"][0])
         c = j["new_candidates"][0]
@@ -349,3 +351,28 @@ class WaitTitleTest(VaultCase):
         self.assertEqual(w["제목사"]["job"], "AI 서비스 백엔드 개발자")
         self.assertEqual(w["무제사"]["job"], "LLM응용", "공고 칸이 비면 직무 분류")
         self.assertTrue(w["제목사"]["applied"].endswith("지원"))
+
+
+class ViewPagesTest(VaultCase):
+    """옵시디언 보기 4쪽(2026-12-31): 위젯 숫자 칸과 같은 건수, 누르면 열 경로."""
+
+    def test_four_pages_and_widget_paths(self):
+        self.add_row("진행사", id_="v:1", deadline="2026-11-05", link="[[채용공고_진행사\\|설비 AI 개발]]")
+        self.add_row("대기사", id_="v:2")
+        r = self.run_script("status_table.py", "set-status", "--company", "대기사", "--state", "지원완료")
+        self.assertEqual(r.code, 0, r.text)
+        r = self.run_script("dashboard.py", "today", "--today", "2026-11-02", "--write")
+        self.assertEqual(r.code, 0, r.text)
+        data, _ = model.load_status(self.vault)
+        v = model.panel_view(data, model.summarize(data), today=date(2026, 11, 2))
+        pages = {k: self.read(v["files"][f"view_{k}"]) for k in ("new", "progress", "due", "wait")}
+        counts = [n for _, n, _, _ in v["stats"]]
+        for n, (k, name) in zip(counts, (("new", "새 후보"), ("progress", "진행 중"), ("due", "마감 임박"), ("wait", "결과 대기"))):
+            self.assertIn(f"## {name} {n}건", pages[k])
+        self.assertIn("| 진행사 | 설비 AI 개발 | 지원 전 |", pages["progress"])
+        self.assertIn("[[채용공고_진행사\\|공고]]", pages["due"], "표 안 링크의 | 는 이스케이프")
+        self.assertIn("대기사", pages["wait"])
+        self.assertNotIn("대기사", pages["progress"])
+        self.assertIn("[[Areas/취업/보기/결과 대기\\|", pages["new"].replace("|결과 대기", "\\|결과 대기"), "다른 쪽으로 가는 링크")
+        self.assertIn("없음", pages["new"])
+
