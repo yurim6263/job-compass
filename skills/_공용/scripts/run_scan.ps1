@@ -17,6 +17,8 @@
 .PARAMETER Guard
   "오늘 수집이 이미 끝났으면 건너뛴다" 확인을 켠다. 마지막 수집 성공 시각(`_scan-log.md`의 "수집 후보" 줄)이 가장 최근 $DailyAt 이후면 실행하지 않는다.
   스케줄러의 매일·절전 해제·로그온 트리거가 모두 이 스크립트를 불러도 하루 1회만 돌게 한다. 아직 $DailyAt 전이면 어제 기준을 쓰므로, 아침 일찍 깨워도 어제 수집이 있으면 건너뛴다.
+  알림 위젯의 "지금 수집" 버튼은 %LOCALAPPDATA%\job-compass-widget\force-scan 표시를 남기고 같은 작업을 실행한다.
+  5분 안에 남긴 표시가 있으면 이번 한 번은 확인을 건너뛰고 수집한다(표시는 지운다).
 .PARAMETER GuardCheck
   -Guard 판정만 출력하고(실행 필요: RUN / 건너뜀: SKIP) 끝낸다. 시험용.
 .PARAMETER ConfigDir
@@ -76,14 +78,17 @@ function Test-ScanDue {
 
 $log = Join-Path $Vault 'Areas\취업\_scan-log.md'
 $start = Get-Date
-if ($GuardCheck) { Write-Output $(if (Test-ScanDue -LogPath $log -At $DailyAt -Now $start) { 'RUN' } else { 'SKIP' }); exit 0 }
-if ($Guard -and -not $DryRun -and -not (Test-ScanDue -LogPath $log -At $DailyAt -Now $start)) { exit 0 }
+$forceFlag = Join-Path $(if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { $env:APPDATA }) 'job-compass-widget\force-scan'
+$forced = (Test-Path -LiteralPath $forceFlag) -and (($start - (Get-Item -LiteralPath $forceFlag).LastWriteTime).TotalMinutes -lt 5)
+if ($GuardCheck) { Write-Output $(if ($forced -or (Test-ScanDue -LogPath $log -At $DailyAt -Now $start)) { 'RUN' } else { 'SKIP' }); exit 0 }
+if ($Guard -and -not $DryRun -and -not $forced -and -not (Test-ScanDue -LogPath $log -At $DailyAt -Now $start)) { exit 0 }
 if ($DryRun) {
   Write-Output "[미리보기] 볼트: $Vault"
   Write-Output "[미리보기] 설정 폴더(계정): $configNote"
   Write-Output "[미리보기] claude $($claudeArgs -join ' ')"
   exit 0
 }
+Remove-Item -LiteralPath $forceFlag -Force -ErrorAction SilentlyContinue      # 한 번만 쓰는 표시
 $claude = (Get-Command claude -ErrorAction Stop).Source
 Push-Location $Vault
 try {

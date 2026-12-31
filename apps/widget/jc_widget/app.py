@@ -123,7 +123,7 @@ class EdgeTab(QWidget):
     def contextMenuEvent(self, e):
         m = QMenu(self)
         m.addAction("현황 열기", self.app.show_window)
-        a = m.addAction("수집 중…" if self.app.scanning else "지금 수집", self.app.start_scan)
+        a = m.addAction("수집 중…" if self.app.scanning else "지금 수집", lambda: self.app.start_scan())
         a.setEnabled(not self.app.scanning)
         m.addAction("탭 숨기기", self.app.hide_floating)
         m.addAction("위치 초기화", self.reset_position)
@@ -346,12 +346,17 @@ class WidgetApp:
         self.reload()
 
     # ---------- W4: 지금 수집 · 놓친 수집 보충 ----------
-    def start_scan(self, ask=True, reason=None):
+    def start_scan(self, ask=True, reason=None, force=True):
+        """force: 사용자가 직접 누른 것 — 오늘 이미 수집했어도 다시 한다(자동 보충은 False)"""
         if self.scanning:
             return
-        if ask and QMessageBox.question(None, APP_NAME, "지금 채용공고를 수집할까요?\n1~3분 걸리고 Claude 사용량을 씁니다. 결과는 끝나면 알려 드립니다.",
+        at = ((self.data or {}).get("last_scan") or {}).get("at")
+        last = f"마지막 수집: {at}\n" if at else ""
+        if ask and QMessageBox.question(None, APP_NAME, f"지금 채용공고를 수집할까요?\n{last}1~3분 걸리고 Claude 사용량을 씁니다. 결과는 끝나면 알려 드립니다.",
                                         QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
             return
+        if force:
+            settings.request_force_scan()
         ok, msg = scan.run_task()
         if not ok:
             self.tray.showMessage(APP_NAME, msg, QSystemTrayIcon.Warning, 6000)
@@ -399,7 +404,7 @@ class WidgetApp:
             return
         self.cfg["catchup_day"] = now.date().isoformat()
         settings.save(self.cfg)
-        self.start_scan(ask=False, reason="오늘 수집 기록이 없어 지금 수집합니다 — 1~3분 걸립니다")
+        self.start_scan(ask=False, force=False, reason="오늘 수집 기록이 없어 지금 수집합니다 — 1~3분 걸립니다")
 
     def notify(self, s):
         """늘어난 것만, 같은 현황으로는 한 번만 말풍선(W3, docs/widget-plan.md §4)"""
