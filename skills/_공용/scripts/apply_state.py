@@ -3,6 +3,7 @@
 
 쓰는 법:
   python -I -X utf8 apply_state.py set --key <공고 ID 또는 회사|직무> --state writing|done|failed [--url 주소] [--note 한 줄]
+  python -I -X utf8 apply_state.py reset --company <회사>      # 그 회사의 '완료·실패' 기록을 지워 '노션 작성' 버튼을 다시 띄운다
   python -I -X utf8 apply_state.py show --key <...>      # 그 줄의 현황표 정보와 상태(JSON)
 """
 import argparse
@@ -57,14 +58,25 @@ def save(data):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["set", "show"])
-    ap.add_argument("--key", required=True)
+    ap.add_argument("cmd", choices=["set", "show", "reset"])
+    ap.add_argument("--key", default="")
+    ap.add_argument("--company", default="")
     ap.add_argument("--state", choices=["writing", "done", "failed"])
     ap.add_argument("--url", default="")
     ap.add_argument("--note", default="")
     a = ap.parse_args()
     t = J.Table()
     rows = t.as_dicts() if t.head_idx is not None else []
+    if a.cmd == "reset":
+        keys = {row_key(r) for r in rows if a.company and a.company in r.get("기업명", "")}
+        data = load()
+        gone = [k for k in keys if (view(data.get(k)) or {}).get("state") in ("done", "failed")]
+        for k in gone:
+            del data[k]
+        if gone:
+            save(data)
+        print(f"기록 {len(gone)}건 지움")
+        return 0 if gone else 1
     row = next((r for r in rows if row_key(r) == a.key), None)
     if row is None:
         print("현황표에 그런 줄이 없다")

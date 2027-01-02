@@ -38,7 +38,7 @@ $prompt = @"
 위젯의 '노션 작성' 버튼으로 실행한 무인 작업입니다. 질문하지 말고, 명령은 스킬에 적힌 한 줄 명령을 그대로 쓰세요(셸 변수·cd·&&·파이프·리디렉션 없이).
 대상은 현황표(Areas/취업/지원 현황.md)에서 공고 ID(또는 회사|직무)가 $Key 인 한 줄입니다.
 .claude/skills/_공용/references/notion-공고페이지.md 를 읽고 그 순서대로 하세요.
-마지막 줄에는 만든(또는 이미 있던) Notion 페이지 주소를 'NOTION_URL: <주소>' 형식으로만 적으세요. 실패하면 'NOTION_FAIL: <이유 한 줄>' 을 적으세요.
+마지막 줄에는 이번에 새로 만든 Notion 페이지 주소를(기존 페이지 주소는 안 됨) 'NOTION_URL: <주소>' 형식으로만 적으세요. 실패하면 'NOTION_FAIL: <이유 한 줄>' 을 적으세요.
 "@
 $allow = @(
   'Skill', 'Glob', 'Grep', 'WebFetch', 'WebSearch',

@@ -106,6 +106,9 @@ class DecideTest(VaultCase):
         self.assertEqual(state("--state", "done", "--url", "https://example.com/x"), (0, "failed", None), "노션 주소가 아니면 실패")
         self.assertEqual(state("--state", "writing")[0], 0, "실패한 것은 다시")
         self.assertEqual(state("--state", "done", "--url", "https://app.notion.com/p/abc"), (0, "done", "https://app.notion.com/p/abc"))
+        self.assertEqual(self.run_script("apply_state.py", "reset", "--company", "가사").code, 0)
+        self.run_script("dashboard.py", "today", "--write")
+        self.assertEqual(self.view()["prog"][0]["notion"], "new", "기록을 지우면 '노션 작성' 버튼이 다시 나온다")
 
     def test_runner_preview_does_not_call_claude(self):
         if sys.platform != "win32":
