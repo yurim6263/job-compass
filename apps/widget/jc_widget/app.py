@@ -206,7 +206,8 @@ class WidgetApp:
         self.data, self.problem = None, None
         self.scanning, self.scan_started = False, 0.0
         self.opener = Opener(self)
-        self.decided = None                                  # (보일 글, 되돌릴 수 있나)
+        self.decided = None                                  # (보일 글, 되돌리기 종류 또는 None, 보일 칸)
+        self.writing = set()                                 # 노션 작성 중인 줄(끝나면 알림)
         self.win = GlassPanel(self.opener, self.reload, self.start_scan, self.decide)
         self.tray = QSystemTrayIcon(icons.tray_icon("none", light_taskbar()))
         menu = QMenu()
@@ -332,18 +333,32 @@ class WidgetApp:
         view = model.panel_view(self.data, s)
         view["scanning"] = self.scanning
         if self.decided:
-            view["decided"], view["can_undo"] = self.decided
+            view["decided"], view["undo"], view["decided_in"] = self.decided
+        self.watch_writing(view)
         self.win.set_view(view, self.problem)
         self.watch()
         settings.touch_heartbeat()                                 # 위젯이 켜져 있음 → 자동 수집은 자기 알림을 건너뜀
         if self.data:
             self.notify(s)
 
-    # ---------- 새 후보 수락·거절 ----------
+    # ---------- 위젯 버튼: 수락·거절 · 지원 완료·취소 · 노션 작성 ----------
     def decide(self, action, key):
         ok, msg = actions.decide(self.cfg.get("vault"), action, key)
-        self.decided = (msg, ok and action != "undo")
+        undo = {"accept": "undo", "reject": "undo", "done": "undo-status", "cancel": "undo-status"}.get(action) if ok else None
+        section = "cands" if action in ("accept", "reject", "undo") else "prog"
+        self.decided = (msg, undo, section)
         self.reload()
+
+    def watch_writing(self, view):
+        """'작성 중'이던 노션 페이지가 끝나면 한 번 알려 준다"""
+        now = {i["key"]: i for i in view.get("prog", []) if i.get("key")}
+        for key in list(self.writing):
+            i = now.get(key)
+            if i and i.get("notion") in ("done", "failed"):
+                ok = i["notion"] == "done"
+                self.tray.showMessage(APP_NAME, "노션 페이지를 만들었어요" if ok else "노션 작성에 실패했어요 — 다시 시도할 수 있어요",
+                                      QSystemTrayIcon.Information if ok else QSystemTrayIcon.Warning, 6000)
+        self.writing = {k for k, i in now.items() if i.get("notion") == "writing"}
 
     # ---------- W4: 지금 수집 · 놓친 수집 보충 ----------
     def start_scan(self, ask=True, reason=None, force=True):

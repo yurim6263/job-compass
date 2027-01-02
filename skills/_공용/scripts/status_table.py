@@ -194,6 +194,8 @@ def cmd_update_fit(a):
         d["적합도"] = a.fit
     if a.region is not None:
         d["지역"] = a.region
+    if a.link and not d["공고"].strip().startswith("[["):      # 위젯에서 수락한 줄(웹 주소)을 공고 문서 링크로 바꾼다
+        d["공고"] = a.link
     if a.memo_add:
         add = a.memo_add.strip().lstrip("·").strip()          # 앞의 구분자(` · `)는 스크립트가 붙인다
         d["메모"] = (d["메모"] + " · " if d["메모"] else "") + add
@@ -419,7 +421,7 @@ def main():
     p = sub.add_parser("add")
     for k in ("company", "job", "link", "id", "channel", "deadline", "type", "memo", "fit", "region"):
         p.add_argument("--" + k)
-    p = sub.add_parser("update-fit"); p.add_argument("--id"); p.add_argument("--company"); p.add_argument("--job"); p.add_argument("--fit"); p.add_argument("--region"); p.add_argument("--memo-add")
+    p = sub.add_parser("update-fit"); p.add_argument("--id"); p.add_argument("--company"); p.add_argument("--job"); p.add_argument("--fit"); p.add_argument("--region"); p.add_argument("--memo-add"); p.add_argument("--link")
     p = sub.add_parser("set-status"); p.add_argument("--id"); p.add_argument("--company"); p.add_argument("--job"); p.add_argument("--state", required=True); p.add_argument("--note"); p.add_argument("--allow-back", action="store_true")
     p = sub.add_parser("undo-status"); p.add_argument("--apply", action="store_true")
     p = sub.add_parser("migrate"); p.add_argument("--apply", action="store_true"); p.add_argument("--rewrite-header", action="store_true")

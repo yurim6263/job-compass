@@ -140,7 +140,18 @@ def _cand_key(c):
     return cid if cid and cid != "—" else str(c.get("link") or "").strip()
 
 
-def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, max_actions=2):
+PAGE = 3                          # 새 후보·진행 중·결과 대기는 3개씩, ▲▼로 넘김
+PRE_APPLY = ("Not started", "일정 + 자소서 항목 정리", "인적사항 입력완료", "자소서 작성중", "자소서 작성 완료")
+
+
+def page_of(items, page):
+    """(이번 쪽의 항목, 쪽 번호(0부터), 전체 쪽 수). 범위를 벗어난 번호는 안으로 당긴다"""
+    total = max(1, (len(items) + PAGE - 1) // PAGE)
+    page = min(max(page, 0), total - 1)
+    return items[page * PAGE:(page + 1) * PAGE], page, total
+
+
+def panel_view(data, summary, today=None, max_actions=2):
     """현황 창(시안 A, 2026-12-31 사용자 확정)에 그릴 내용. 화면과 상관없는 정리만 한다(시험 가능)."""
     today = today or datetime.now().date()
     d = data or {}
@@ -151,30 +162,35 @@ def panel_view(data, summary, today=None, max_cands=3, max_prog=4, max_wait=3, m
         ("새 후보", s.get("new_total", 0), "coral"), ("진행 중", s.get("in_progress", 0), "blue"),
         ("마감 임박", urgent_n, "amber"), ("결과 대기", len(wait), "grey"))]
     cands = []
-    for c in d.get("new_candidates", [])[:max_cands]:
+    for c in d.get("new_candidates", []):
         sc, gate = _score(c.get("score"))
         dl, tone = _pill(c.get("deadline"), today)
         cands.append({"company": c.get("company", ""), "title": c.get("title") or c.get("direction", ""), "score": sc,
                       "gate": gate, "deadline": dl, "tone": tone, "link": safe_web_link(c.get("link")), "key": _cand_key(c)})
     inprog = d.get("in_progress", []) or []
     prog = []
-    for i in inprog[:max_prog]:
+    for i in inprog:
         dl, tone = _pill(i.get("deadline"), today)
         state = i.get("state", "")
+        page = i.get("notion_page") or {}
+        url = safe_web_link(page.get("url"))
+        notion = page.get("state") if page.get("state") in ("writing", "failed") else ("done" if url else None)
+        if notion is None and state == "Not started" and i.get("key"):
+            notion = "new"                          # '노션 작성' 버튼
         prog.append({"company": i.get("company", ""), "state": "지원 전" if state == "Not started" else state,
-                     "deadline": dl, "tone": tone, "doc": i.get("doc")})
+                     "deadline": dl, "tone": tone, "doc": i.get("doc"), "key": i.get("key"), "notion": notion, "url": url,
+                     "can_apply": state in PRE_APPLY})
     recent = sorted(wait, key=lambda i: str(i.get("status_date") or ""), reverse=True)    # 최근에 낸 것부터
     waits = [{"company": i.get("company", ""), "job": i.get("title") or i.get("job", ""), "applied": _month_day(i.get("status_date"))}
-             for i in recent[:max_wait]]
+             for i in recent]
     actions = [f"{a.get('company', '')} — {str(a.get('do', '')).replace('`', '')}" for a in d.get("next_actions", [])[:max_actions]]
     scan = s.get("last_scan", "기록 없음")
     foot = f"수집 {scan}" + (f" · 노션 {'켜짐' if s.get('notion') == 'on' else '꺼짐'}")
     if s.get("notion_pending"):
         foot += f" · 밀린 반영 {s['notion_pending']}"
     files = d.get("files") or {}
-    return {"stats": stats, "cands": cands, "more": max(0, s.get("new_total", 0) - len(cands)),
-            "prog": prog, "prog_more": max(0, len(inprog) - len(prog)),
-            "waits": waits, "wait_more": max(0, len(wait) - len(waits)), "actions": actions,
+    return {"stats": stats, "cands": cands, "more": max(0, s.get("new_total", 0) - len(cands)),      # more: 위젯에 안 실린 후보
+            "prog": prog, "waits": waits, "actions": actions,
             "foot": foot, "files": {k: files.get(k) for k in ("candidates", "today", "ledger", "view_new", "view_progress", "view_due", "view_wait")},
             "filtered": s.get("filtered_today", 0),
             "notes": s.get("notes", []), "generated": s.get("generated", "?")}

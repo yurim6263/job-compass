@@ -6,6 +6,8 @@
   python -I -X utf8 candidates.py ingest <후보.json> [--dry] [--today YYYY-MM-DD]   # 1차 선별 + 중복 제거 + 후보함 기록
   python -I -X utf8 candidates.py expire [--today YYYY-MM-DD]                      # 마감 지난 후보 정리
   python -I -X utf8 candidates.py set-state --id <공고 ID> --state 지원예정|건너뜀|본문확보|점수|새로|마감
+  python -I -X utf8 candidates.py accept|reject --id <공고 ID>      # 위젯 버튼. 수락하면 현황표(지원 전)로 옮긴다 · undo 로 한 번 되돌림
+  python -I -X utf8 candidates.py promote-liked [--apply]         # 예전에 수락해 '관심'으로 남은 것을 현황표로
   python -I -X utf8 candidates.py set-score --id <공고 ID> --score "78 🟡" [--state 점수] [--deadline YYYY-MM-DD] [--career "경력 3년이상"]
   python -I -X utf8 candidates.py list [--json] [--state 새로]
   python -I -X utf8 candidates.py top [--k K]                 # 미리보기 점수를 낼 후보 K건(점수 없음 · 일치 먼저, 모자라면 약함 · 마감 임박순)
@@ -509,15 +511,88 @@ def decide(action, key):
         return 1
     before = dict(hit)
     today = J.today_kst()
+    added = None
     if action == "accept":
-        hit["상태"] = "관심"
-        save(main, past)
+        t = J.Table()
+        if t.head_idx is None and Path(J.FILE_TABLE).exists() or t.head_idx is not None and t.problems():
+            print("현황표 형식 문제 — 고치지 않았다")
+            return 2
+        added = add_to_table(t, [hit], today)
+        save([d for d in main if d is not hit], past)
     else:
         save([d for d in main if d is not hit], past)
         ledger_add([to_ledger_row(hit, REJECTED, today)])
     LAST.parent.mkdir(parents=True, exist_ok=True)
-    LAST.write_text(json.dumps({"action": action, "row": before}, ensure_ascii=False), encoding="utf-8")
-    print(f"{before['회사']} · {before['공고']} → {'수락(관심)' if action == 'accept' else '거절(후보함에서 지움)'}")
+    LAST.write_text(json.dumps({"action": action, "row": before, **({"added": added[0]} if added else {})}, ensure_ascii=False), encoding="utf-8")
+    result = "거절(후보함에서 지움)" if action != "accept" else ("진행 중에 올림(지원 전)" if added else "이미 현황표에 있음")
+    print(f"{before['회사']} · {before['공고']} → {result}")
+    return 0
+
+
+# ---------- 수락 → 현황표(2027-01-02 사용자 결정: 수락하면 바로 '진행 중 · 지원 전') ----------
+JOB_WORDS = (("CBM시스템개발자", ("cbm", "예지보전", "예지 보전", "pdm")), ("MES", ("mes", "mom", "생산관리시스템")),
+             ("LLM응용", ("llm", "rag", "agent", "에이전트", "생성형")), ("제조AI", ("제조", "설비", "스마트팩토리", "공정")),
+             ("데이터", ("데이터", "data", "분석")))
+CHANNELS = {"jobkorea": "잡코리아", "saramin": "사람인", "wanted": "원티드"}
+
+
+def job_of(title):
+    t = title.lower()
+    for job, words in JOB_WORDS:
+        if any(w in t for w in words):
+            return job
+    return "기타"
+
+
+def table_row(d, today):
+    title = d.get("공고", "").replace("[", "(").replace("]", ")").replace("|", "/").strip()
+    url = J.web_url(d.get("링크"), d.get("공고 ID"))
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})", d.get("서류마감(D-n)", "").strip())
+    pid = d.get("공고 ID", "").strip() or "—"
+    score = d.get("점수", "").strip()
+    region = d.get("지역", "").strip()
+    return {"기업명": d.get("회사", ""), "직무": job_of(title), "진행상태": "Not started",
+            "유형": "인턴" if "인턴" in title else ("신입" if "신입" in title else ""),
+            "서류마감": m.group(1) if m else "", "공고": f"[{title}]({url})" if url and title else title,
+            "공고 ID": pid, "채널": CHANNELS.get(pid.split(":")[0], ""), "상태일": today.isoformat(),
+            "메모": f"{today.isoformat()} 후보함에서 수락", "적합도": score if J.fit_ok(score) else "",
+            "지역": region if region in J.REGIONS else ("미기재" if not region else "그 밖"), "최종 단계": "Not started"}
+
+
+def same_row(row, d):
+    if d["공고 ID"] not in ("", "—"):
+        return row["공고 ID"].strip() == d["공고 ID"]
+    return row["기업명"] == d["기업명"] and row["공고"] == d["공고"]
+
+
+def add_to_table(t, cands, today):
+    """현황표에 없는 것만 줄로 더한다. 더한 줄(dict) 목록"""
+    rows = t.as_dicts() if t.head_idx is not None else []
+    added = []
+    for c in cands:
+        d = table_row(c, today)
+        if not any(same_row(r, d) for r in rows):
+            rows.append(d)
+            added.append(d)
+    if added:
+        t.save(rows)
+    return added
+
+
+def cmd_promote_liked(a):
+    """예전에 수락해 후보함에 '관심'으로 남은 공고를 현황표로 옮긴다(한 번만 쓰는 정리). 기본은 미리보기"""
+    main, past = load()
+    liked = [d for d in main if d["상태"] == "관심"]
+    t = J.Table()
+    if t.head_idx is not None and t.problems():
+        print("현황표 형식 문제 — 고치지 않는다")
+        return 2
+    print(f"{'[적용]' if a.apply else '[미리보기]'} 수락해 둔 공고 {len(liked)}건 → 진행 중(지원 전)")
+    for d in liked:
+        print(f"  {d['회사']} · {d['공고']}")
+    if a.apply and liked:
+        add_to_table(t, liked, J.today_kst())
+        save([d for d in main if d["상태"] != "관심"], past)
     return 0
 
 
@@ -537,6 +612,15 @@ def cmd_undo(a):
     row, key = last["row"], row_key(last["row"])
     main, past = load()
     main = [d for d in main if row_key(d) != key]
+    added = last.get("added")
+    if added:                              # 수락 되돌리기: 그때 더한 줄만, 아직 지원 전일 때만 뺀다
+        t = J.Table()
+        rows = t.as_dicts() if t.head_idx is not None and not t.problems() else None
+        hit = next((r for r in rows or [] if same_row(r, added)), None)
+        if hit is None or hit["진행상태"] != "Not started":
+            print("진행 중에서 이미 바뀌어 되돌리지 않았다")
+            return 4
+        t.save([r for r in rows if r is not hit])
     if last["action"] == "reject":
         rows = load_ledger()
         gone = next((r for r in rows if r.get("걸러낸 이유") == REJECTED and r.get("공고 ID") == row.get("공고 ID")
@@ -771,6 +855,7 @@ def main():
     p = sub.add_parser("accept"); p.add_argument("--id", required=True, help="공고 ID(없으면 링크)")
     p = sub.add_parser("reject"); p.add_argument("--id", required=True, help="공고 ID(없으면 링크)")
     sub.add_parser("undo")
+    p = sub.add_parser("promote-liked"); p.add_argument("--apply", action="store_true")
     p = sub.add_parser("set-score"); p.add_argument("--id", required=True); p.add_argument("--score", required=True); p.add_argument("--state"); p.add_argument("--deadline"); p.add_argument("--career")
     p = sub.add_parser("list"); p.add_argument("--json", action="store_true"); p.add_argument("--state")
     p = sub.add_parser("top"); p.add_argument("--k", type=int)
@@ -780,7 +865,7 @@ def main():
     p = sub.add_parser("from-table"); p.add_argument("--id"); p.add_argument("--company"); p.add_argument("--job"); p.add_argument("--apply", action="store_true")
     a = ap.parse_args()
     return {"conditions": cmd_conditions, "ingest": cmd_ingest, "expire": cmd_expire, "set-state": cmd_set_state,
-            "set-score": cmd_set_score, "list": cmd_list, "accept": cmd_accept, "reject": cmd_reject, "undo": cmd_undo, "top": cmd_top,
+            "set-score": cmd_set_score, "list": cmd_list, "accept": cmd_accept, "reject": cmd_reject, "undo": cmd_undo, "promote-liked": cmd_promote_liked, "top": cmd_top,
             "tidy": cmd_tidy, "filtered": cmd_filtered, "restore": cmd_restore, "from-table": cmd_from_table}[a.cmd](a)
 
 

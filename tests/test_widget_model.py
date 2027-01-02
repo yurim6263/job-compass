@@ -96,8 +96,9 @@ class ModelTest(unittest.TestCase):
                 "in_progress": [{"company": "라사", "state": "Not started", "deadline": "2026-11-01"}]}
         v = model.panel_view(data, {"in_progress": 1}, today=date(2026, 11, 2))
         self.assertEqual(v["stats"][3][:2], ("결과 대기", 5))
-        self.assertEqual([(w["company"], w["applied"]) for w in v["waits"]], [("4사", "10/04 지원"), ("3사", "10/03 지원"), ("2사", "10/02 지원")])
-        self.assertEqual(v["wait_more"], 2)
+        self.assertEqual([(w["company"], w["applied"]) for w in v["waits"]], [("4사", "10/04 지원"), ("3사", "10/03 지원"), ("2사", "10/02 지원"), ("1사", "10/01 지원"), ("옛사", "")])
+        self.assertEqual([([w["company"] for w in page], n, total) for page, n, total in (model.page_of(v["waits"], p) for p in (0, 1, 9))],
+                         [(["4사", "3사", "2사"], 0, 2), (["1사", "옛사"], 1, 2), (["1사", "옛사"], 1, 2)], "3개씩 · 범위 밖은 마지막 쪽")
         self.assertEqual((v["prog"][0]["state"], v["prog"][0]["tone"]), ("지원 전", "red"))
         old = model.panel_view({"wait_result": [{"company": "옛사"}]}, {}, today=date(2026, 11, 2))
         self.assertEqual(old["waits"], [{"company": "옛사", "job": "", "applied": ""}], "지원일 칸이 없는 옛 JSON")
