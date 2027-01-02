@@ -37,6 +37,8 @@ class GlassPanel(QWidget):
         self.hits = []                 # [(QRectF, 종류, 값)]
         self.hidden_at = 0.0
         self.side = "right"
+        self.pages = {"cands": 0, "prog": 0, "waits": 0}
+        self.open_key = None           # 펼쳐 둔 '진행 중' 줄
         self.resize(W, 200)
 
     # --- 내용 ---
@@ -44,6 +46,14 @@ class GlassPanel(QWidget):
         self.view, self.problem = view, problem
         h = self._layout(None)
         self.resize(W, int(h))
+        self.update()
+
+    def _refit(self):
+        """높이가 바뀌면 탭에 붙은 아래쪽 자리를 지킨 채 다시 잰다"""
+        bottom = self.y() + self.height()
+        self.resize(W, int(self._layout(None)))
+        if self.isVisible():
+            self.move(self.x(), max(0, bottom - self.height()))
         self.update()
 
     # --- 그리기(p 가 None 이면 높이만 잰다) ---
@@ -89,6 +99,38 @@ class GlassPanel(QWidget):
             p.drawRoundedRect(QRectF(x + 8.5, y + 5.5, 9, 13), 1.5, 1.5)
             p.drawLine(QPointF(x + 11, y + 10), QPointF(x + 15, y + 10))
             p.drawLine(QPointF(x + 11, y + 13.5), QPointF(x + 15, y + 13.5))
+
+    def _pager(self, p, y, section, items):
+        """제목 줄 오른쪽의 ▲ 1/3 ▼. 한 쪽뿐이면 그리지 않는다. (이번 쪽 항목, 왼쪽 끝 x)"""
+        from . import model
+        shown, page, total = model.page_of(items, self.pages[section])
+        self.pages[section] = page
+        if total < 2:
+            return shown, W - PAD
+        x = W - PAD - 84
+        for bx, mark, delta, on in ((x, "▲", -1, page > 0), (x + 60, "▼", 1, page < total - 1)):
+            r = QRectF(bx, y - 1, 24, 22)
+            if on:
+                self.hits.append((r, "page_turn", (section, delta)))
+            if p is not None:
+                p.setPen(QPen(QColor(31, 41, 51, 36), 1))
+                p.setBrush(QColor(255, 255, 255, 205))
+                p.drawRoundedRect(r, 7, 7)
+                p.setFont(font(9))
+                p.setPen(QColor(INK if on else "#b6bec8"))
+                p.drawText(r, Qt.AlignCenter, mark)
+        self._text(p, x + 24, y, 36, f"{page + 1}/{total}", 11, SUB, False, Qt.AlignHCenter)
+        return shown, x - 8
+
+    def _decided(self, p, y, v, section):
+        """방금 누른 결과와 되돌리기 — 누른 칸 아래에"""
+        d = v.get("decided")
+        if not d or v.get("decided_in") != section:
+            return y
+        self._text(p, PAD, y, W - PAD * 2 - 60, d, 11, SUB)
+        if v.get("undo"):
+            self._link(p, PAD, y, W - PAD * 2, "되돌리기", v["undo"], None, Qt.AlignRight)
+        return y + 20
 
     def _section(self, p, y, title, right=None):
         self._text(p, PAD, y, 160, title, 13, INK, True)
@@ -185,12 +227,12 @@ class GlassPanel(QWidget):
         y += 56 + 10
         # 새 후보
         self._text(p, PAD, y, 160, "새 후보", 13, INK, True)
+        cands, end_x = self._pager(p, y, "cands", v.get("cands", []))
         if v.get("filtered") and v.get("files", {}).get("ledger"):
-            self._link(p, PAD, y + 1, inner, f"오늘 걸러냄 {v['filtered']}건 →", "doc", v["files"]["ledger"], Qt.AlignRight)
+            self._link(p, PAD, y + 1, end_x - PAD, f"오늘 걸러냄 {v['filtered']}건 →", "doc", v["files"]["ledger"], Qt.AlignRight)
         else:
-            self._text(p, PAD, y, inner, "점수 높은 순", 11, MUTE, False, Qt.AlignRight)
-        y += 26
-        cands = v.get("cands", [])
+            self._text(p, PAD, y, end_x - PAD, "점수 높은 순", 11, MUTE, False, Qt.AlignRight)
+        y += 28
         cand_doc = files.get("view_new") or files.get("candidates")      # 옛 현황이면 원본 후보함
         for c in cands:
             h = 72 if c.get("key") and self.on_decide else 46
@@ -223,36 +265,51 @@ class GlassPanel(QWidget):
         if not cands:
             self._text(p, PAD, y, inner, "새 후보가 없어요", 11, MUTE)
             y += 24
-        if v.get("decided"):                                   # 방금 누른 결과와 되돌리기
-            self._text(p, PAD, y, inner - 60, v["decided"], 11, SUB)
-            if v.get("can_undo"):
-                self._link(p, PAD, y, inner, "되돌리기", "undo", None, Qt.AlignRight)
-            y += 20
+        y = self._decided(p, y, v, "cands")
         if v.get("more"):
             self._link(p, PAD, y, inner, f"그 밖에 {v['more']}건 · 후보함에서 보기 →", "doc", cand_doc)
             y += 18
         # 진행 중
-        y = self._section(p, y + 6, "진행 중")
-        prog = v.get("prog", [])
+        y += 6
+        self._text(p, PAD, y, 160, "진행 중", 13, INK, True)
+        prog, _ = self._pager(p, y, "prog", v.get("prog", []))
+        y += 28
         for i in prog:
-            self._card(p, y, 34)
+            opened = bool(self.on_decide and i.get("key") and i["key"] == self.open_key)
+            self._card(p, y, 68 if opened else 34)
             self._text(p, PAD + 10, y + 7, 96, i["company"], 13, INK, True)
-            end = right
-            if i.get("doc"):
+            if i.get("url"):
+                self._icon_btn(p, right - 26, y + 5, "page", i["url"])
+            elif i.get("doc"):
                 self._icon_btn(p, right - 26, y + 5, "doc", i["doc"])
             end = right - 34                       # 문서가 없어도 알약 자리를 맞춤
             pw = self._pill(p, end, y + 7, i["deadline"], i["tone"])
-            self._text(p, PAD + 116, y + 7, end - pw - 8 - (PAD + 116), i["state"], 12, SUB)
-            y += 38
+            end -= pw + 8
+            if i.get("notion") in ("new", "failed") and self.on_decide:
+                label = "노션 작성" if i["notion"] == "new" else "다시 시도"
+                end -= self._button(p, end, y + 7, label, "blue" if i["notion"] == "new" else "red", "write", i["key"]) + 8
+            elif i.get("notion") == "writing":
+                end -= self._pill(p, end, y + 7, "작성 중…", "grey") + 8
+            self._text(p, PAD + 116, y + 7, end - (PAD + 116), i["state"], 12, SUB)
+            if self.on_decide and i.get("key"):
+                self.hits.append((QRectF(PAD, y, inner, 34), "toggle", i["key"]))     # 버튼보다 뒤에 넣어야 버튼이 먼저
+            if opened:
+                if p is not None:
+                    p.setPen(QPen(QColor(LINE), 1))
+                    p.drawLine(QPointF(PAD + 1, y + 34), QPointF(W - PAD - 1, y + 34))
+                bw = self._button(p, right, y + 41, "지원 취소", "grey", "cancel", i["key"])
+                if i.get("can_apply"):
+                    self._button(p, right - bw - 8, y + 41, "지원 완료", "blue", "done", i["key"])
+            y += 72 if opened else 38
         if not prog:
             self._text(p, PAD, y, inner, "진행 중인 지원이 없어요", 11, MUTE)
             y += 24
-        if v.get("prog_more"):
-            self._text(p, PAD, y - 2, inner, f"그 밖에 {v['prog_more']}건", 11, MUTE)
-            y += 16
+        y = self._decided(p, y, v, "prog")
         # 결과 대기
-        y = self._section(p, y + 6, "결과 대기")
-        waits = v.get("waits", [])
+        y += 6
+        self._text(p, PAD, y, 160, "결과 대기", 13, INK, True)
+        waits, _ = self._pager(p, y, "waits", v.get("waits", []))
+        y += 28
         if waits:
             self._card(p, y, 30 * len(waits))
         for n, i in enumerate(waits):
@@ -266,9 +323,6 @@ class GlassPanel(QWidget):
         if not waits:
             self._text(p, PAD, y, inner, "결과를 기다리는 곳이 없어요", 11, MUTE)
             y += 24
-        if v.get("wait_more"):
-            self._text(p, PAD, y + 3, inner, f"그 밖에 {v['wait_more']}건", 11, MUTE)
-            y += 19
         # 할 일
         if v.get("actions"):
             y = self._section(p, y + 8, "할 일")
@@ -319,20 +373,27 @@ class GlassPanel(QWidget):
 
     def mouseMoveEvent(self, e):
         kind, val = self._hit(e.position())
-        self.setCursor(Qt.PointingHandCursor if kind in ("link", "doc", "refresh", "scan", "accept", "reject", "undo") else Qt.ArrowCursor)
+        self.setCursor(Qt.PointingHandCursor if kind else Qt.ArrowCursor)
 
     def mouseReleaseEvent(self, e):
         if e.button() != Qt.LeftButton:
             return
         kind, val = self._hit(e.position())
-        if kind == "link":
+        if kind in ("link", "page"):
             self.opener.open_link(val)
         elif kind == "doc" and val:
             self.opener.open_doc(val)
         elif kind == "refresh":
             self.on_refresh()
-        elif kind in ("accept", "reject", "undo") and self.on_decide:
+        elif kind in ("accept", "reject", "undo", "done", "cancel", "undo-status", "write") and self.on_decide:
             self.on_decide(kind, val)
+        elif kind in ("page_turn", "toggle"):
+            if kind == "toggle":
+                self.open_key = None if self.open_key == val else val
+            else:
+                self.pages[val[0]] += val[1]
+                self.open_key = None
+            self._refit()
         elif kind == "scan" and self.on_scan:
             self.hide()
             self.on_scan()

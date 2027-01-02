@@ -4,7 +4,7 @@
 
 ## 5. 현황표 행 추가
 0. 현황표가 있으면 `status_table.py check`. 문제가 나오면 쓰지 않고 사용자에게 알린다. **10열 옛 형식**이면 `status_table.py migrate`(미리보기)를 보여 주고, 사용자가 승인하면 `migrate --apply`(`--rewrite-header`는 머리말의 자리표시자·옛 문구를 새 문구로 바꿀 때)로 13열로 바꾼 뒤 계속한다.
-1. **같은 공고 ID 행이 있나** — `status_table.py find --id <공고 ID>`. 있으면 새로 넣지 않는다(재공고는 ID가 다르니 새 행). 숫자만 Grep하지 않는다.
+1. **같은 공고 ID 행이 있나** — `status_table.py find --id <공고 ID>`. 있으면 새로 넣지 않는다(재공고는 ID가 다르니 새 행). 숫자만 Grep하지 않는다. 위젯에서 **수락**해 둔 행(`공고` 칸이 웹 주소, 메모 `후보함에서 수락`)이면 `status_table.py update-fit --id <공고 ID> --fit "<적합도>" --region "<지역>" --link "[[<wiki 파일명>\|<공고 직무명 원문>]]" --memo-add "YYYY-MM-DD 분석 — [[<output 파일명>\|지원 준비]]"` 로 채운다.
 2. 행 추가:
    ```
    python -I -X utf8 .claude/skills/_공용/scripts/status_table.py add --company "<회사>" --job "<직무 옵션>" --type "<유형>" --deadline YYYY-MM-DD --link "[[<wiki 파일명>\|<공고 직무명 원문>]]" --id "<공고 ID>" --channel "<사이트>" --memo "YYYY-MM-DD 분석 — [[<output 파일명>\|지원 준비]]" --fit "<적합도>" --region "<지역>"

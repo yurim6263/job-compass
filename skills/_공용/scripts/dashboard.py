@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import apply_state  # noqa: E402
 import jc_job as J  # noqa: E402
 
 WIKI = Path("Projects/SecondBrain/wiki")
@@ -514,6 +515,7 @@ def notion_pending():
     return sum(1 for c in rows if len(c) > 1 and c[1] == "지원현황")      # 더 이상 올리지 않는 표의 줄은 세지 않는다
 
 
+NEW_MAX = 30        # 위젯에서 ▲▼로 넘겨 볼 새 후보 수
 JSON_SCHEMA = 1     # 위젯(apps/widget)이 읽는 판. 칸을 지우거나 뜻을 바꾸면 올린다(더하기만 하면 그대로)
 
 
@@ -525,9 +527,12 @@ def doc_of(row):
 
 
 def to_json(b, now):
+    pages = apply_state.load()
+
     def item(i):
         r = i["row"]
-        return {"company": r["기업명"], "job": r["직무"], "id": r["공고 ID"], "state": r["진행상태"], "fit": r["적합도"],
+        key = apply_state.row_key(r)
+        return {"key": key, "notion_page": apply_state.view(pages.get(key)), "company": r["기업명"], "job": r["직무"], "id": r["공고 ID"], "state": r["진행상태"], "fit": r["적합도"],
                 "deadline": i["deadline"].isoformat() if i["deadline"] else None, "steps": i["steps"], "doc": doc_of(r),
                 "status_date": r["상태일"], "title": posting_title(r["공고"]),
                 **({"wait_days": i["wait_days"], "alert": i["alert"], **({"open_ended": True} if i.get("open_ended") else {})} if "wait_days" in i else {})}
@@ -555,7 +560,7 @@ def to_json(b, now):
             "expired": {"pending": [item(i) for i in b.get("expired_auto", [])], "ask": [item(i) for i in b.get("expired_ask", [])],
                         "cleaned_today": b.get("expired_done", [])},
             "stale": [{**item(i), "days": d} for i, d in b.get("stale", [])],
-            "new_candidates": [cand(c) for c in b.get("cands", [])[:3]],
+            "new_candidates": [cand(c) for c in b.get("cands", [])[:NEW_MAX]],
             "in_progress": [item(i) for i in b.get("inprog", [])], "next_actions": b.get("actions", []),
             "warnings": b.get("warnings", []) + b.get("scan_warn", [])}
 

@@ -67,7 +67,7 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash(python -I -X utf8 .claude/ski
 ## 후보 → 현황표
 - 후보함(`Areas/취업/공고 후보함.md`)에서 사용자가 고른 건은 **`/job-posting`을 호출**한다(미리보기 점수는 임시 폴더에만 있으므로 정식 저장은 `/job-posting`이 본문을 다시 받아서 한다).
 - `/job-posting`이 현황표에 `Not started` 행을 추가하면 후보함의 그 줄 상태를 `지원예정`으로 바꾼다: `python -I -X utf8 $S/candidates.py set-state --id <공고 ID> --state 지원예정`(스크립트가 없는 볼트에서는 후보함 상태 칸만 Edit).
-- **수락·거절** — "이거 괜찮아/수락"은 `python -I -X utf8 $S/candidates.py accept --id <공고 ID(없으면 링크)>`(후보함에 `관심`으로 남음), "건너뛸래/거절"은 `reject --id …`(후보함에서 지우고 `_수집기록.md`에 `거절` 한 줄 — 다시 수집되지 않는다). "방금 거 되돌려"는 `undo`(직전 한 번). 번호로 말하면 `candidates.py list`로 확인한 뒤 한 건씩. 이어서 `dashboard.py today --write`. 위젯의 수락·거절 버튼과 같은 명령이다.
+- **수락·거절** — "이거 괜찮아/수락"은 `python -I -X utf8 $S/candidates.py accept --id <공고 ID(없으면 링크)>`(후보함에서 빠지고 현황표에 `Not started` = 위젯의 '지원 전'으로 올라감. 마감이 지나면 자동 정리 대상), "건너뛸래/거절"은 `reject --id …`(후보함에서 지우고 `_수집기록.md`에 `거절` 한 줄 — 다시 수집되지 않는다). "방금 거 되돌려"는 `undo`(직전 한 번). 번호로 말하면 `candidates.py list`로 확인한 뒤 한 건씩. 이어서 `dashboard.py today --write`. 위젯의 수락·거절 버튼과 같은 명령이다.
 
 ## 후보함 정리
 후보함에는 **볼 만한 공고만** 둔다(2026-11-02 사용자 결정). 걸러낸 공고는 지우지 않고 `Areas/취업/_수집기록.md`에 이유와 함께 남는다.
